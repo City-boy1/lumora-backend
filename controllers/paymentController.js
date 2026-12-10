@@ -1,7 +1,7 @@
 const mongoose = require("mongoose");
 const ShopOrder = require("../models/shopOrder");
 const SubOrder = require("../models/subOrder");
-const { verifyPayment, verifyWebhookSignature, startPayment } = require("../services/paymentService");
+const { verifyPayment, verifyWebhookSignature, startPayment, createReference } = require("../services/paymentService");
 const User = require("../models/user");
 const { notifyOrderPlaced } = require("../utils/orderNotify");
 const { HttpError, asyncHandler } = require("../utils/validate");
@@ -80,6 +80,31 @@ exports.initializeForBuyer = asyncHandler(async (req, res) => {
   }
   if (order.payment?.authorizationUrl) {
     return res.status(200).json({ paymentStatus: "pending", authorizationUrl: order.payment.authorizationUrl });
+  }
+
+  // A previous request may have reached Paystack even if LUMORA timed out.
+  // Verify the old reference before creating a fresh one; never blindly retry
+  // an ambiguous transaction and risk duplicate charges.
+  if (order.payment?.initializationStatus === "failed") {
+    try {
+      const previous = await verifyPayment(order.payment.reference);
+      if (previous?.status === "success") {
+        await markPaid(order.payment.reference, previous);
+        return res.status(200).json({ paymentStatus: "paid", authorizationUrl: "" });
+      }
+      if (previous?.status === "pending" || previous?.status === "ongoing") {
+        throw new HttpError(409, "A payment request may already be active. Check your phone or Paystack before trying again.");
+      }
+    } catch (error) {
+      if (error instanceof HttpError) throw error;
+      if (error?.statusCode !== 404) throw new HttpError(503, "We could not safely check the previous payment. Please contact support before trying again.");
+    }
+    const freshReference = createReference(order._id);
+    await ShopOrder.updateOne(
+      { _id: order._id, buyer: req.user.id, "payment.status": "pending", "payment.initializationStatus": "failed" },
+      { $set: { "payment.reference": freshReference, "payment.initializationStatus": "not_started" } }
+    );
+    order.payment.reference = freshReference;
   }
 
   const buyer = await User.findById(req.user.id).select("email").lean();
