@@ -97,9 +97,10 @@ exports.listSellerOrders = asyncHandler(async (req, res) => {
   ]);
   const orderBy = new Map(orders.map((o) => [String(o._id), o]));
   const buyerBy = new Map(buyers.map((u) => [String(u._id), u]));
+  const paidSubs = subs.filter((s) => orderBy.get(String(s.order))?.payment?.status === "paid");
 
   return res.status(200).json({
-    orders: subs.map((s) =>
+    orders: paidSubs.map((s) =>
       row(s, orderBy.get(String(s.order)), buyerBy.get(String(s.buyer)), disputes.get(String(s._id)))
     ),
   });
