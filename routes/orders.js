@@ -6,6 +6,7 @@ const {
   createOrder, getOrder, listMine, cancelSubOrder, confirmReceived, reportProblem,
 } = require("../controllers/ordersController");
 const { verifyAccessToken } = require("../middleware/authMiddleware");
+const { initializeForBuyer, verifyForBuyer } = require("../controllers/paymentController");
 const { uploadDisputePhotos } = require("../middleware/uploadDisputePhotos");
 
 const byUser = (req) => String(req.user.id);
@@ -23,6 +24,8 @@ router.use(verifyAccessToken);
 
 router.get("/", listMine);                    // before "/:id"
 router.post("/", createLimiter, createOrder);
+router.post("/:id/payment/initialize", createLimiter, initializeForBuyer);
+router.get("/:id/payment/verify", feedbackLimiter, verifyForBuyer);
 router.patch("/:id/cancel", cancelLimiter, cancelSubOrder);
 router.patch("/:id/confirm-received", feedbackLimiter, confirmReceived);
 router.post("/:id/report", feedbackLimiter, uploadDisputePhotos, reportProblem);
