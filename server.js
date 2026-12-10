@@ -25,6 +25,7 @@ const Sellers = require("./routes/sellers");
 const Stores = require("./routes/stores");
 const ConnectDB = require("./config/dbConfig");
 const sanitizeInput = require("./middleware/sanitizeInput");
+const { paystackWebhook } = require("./controllers/paymentController");
 
 const app = express();
 const isProd = process.env.NODE_ENV === "production";
@@ -88,6 +89,9 @@ app.use(
     credentials: true,
   })
 );
+
+// Paystack signature validation requires the untouched request bytes.
+app.post("/api/payments/paystack/webhook", express.raw({ type: "application/json", limit: "100kb" }), paystackWebhook);
 
 app.use(express.json({ limit: "100kb" })); // explicit cap on JSON bodies
 app.use(cookieParser());
