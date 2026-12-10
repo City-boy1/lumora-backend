@@ -1,4 +1,3 @@
-const crypto = require("crypto");
 const mongoose = require("mongoose");
 const ShopOrder = require("../models/shopOrder");
 const SubOrder = require("../models/subOrder");
@@ -14,7 +13,7 @@ async function markPaid(reference, verified) {
   const order = await ShopOrder.findOne({ "payment.reference": reference });
   if (!order) return null;
 
-  if (amountInPesewas(verified.amount / 100) !== amountInPesewas(order.grandTotal)) return null;
+  if (Number(verified.amount) !== amountInPesewas(order.grandTotal)) return null;
   if (String(verified.reference) !== String(order.payment.reference)) return null;
 
   const updated = await ShopOrder.findOneAndUpdate(
@@ -25,6 +24,7 @@ async function markPaid(reference, verified) {
         "payment.paidAt": verified.paid_at ? new Date(verified.paid_at) : new Date(),
         "payment.gatewayTransactionId": String(verified.id || ""),
         "payment.channel": verified.channel || "",
+        "payment.initializationStatus": "initialized",
       },
     },
     { new: true }
@@ -39,7 +39,7 @@ async function markPaid(reference, verified) {
       const sellerAmount = Math.max(0, Math.round((Number(sub.subtotal) - platformFee) * 100) / 100);
       await SubOrder.updateOne(
         { _id: sub._id, order: order._id },
-        { $set: { sellerAmount, platformFee, payoutStatus: "not_ready" } }
+        { $set: { sellerAmount, platformFee, payoutStatus: "held" } }
       );
     }
   }
@@ -66,7 +66,7 @@ exports.verifyForBuyer = asyncHandler(async (req, res) => {
 
 exports.paystackWebhook = asyncHandler(async (req, res) => {
   const raw = req.body;
-  if (!verifyWebhookSignature(raw, req.headers)) return res.sendStatus(401);
+  if (!Buffer.isBuffer(raw) || !verifyWebhookSignature(raw, req.headers)) return res.sendStatus(401);
 
   let event;
   try {
