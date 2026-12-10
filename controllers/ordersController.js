@@ -22,7 +22,6 @@ const REGIONS = [
   "Greater Accra", "Ashanti", "Central", "Eastern", "Western", "Western North", "Volta", "Oti",
   "Northern", "Savannah", "North East", "Upper East", "Upper West", "Bono", "Bono East", "Ahafo",
 ];
-const NETWORKS = ["MTN MoMo", "Telecel Cash", "AirtelTigo Money"];
 const PHONE_RE = /^(\+233|0)\d{9}$/;
 const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
@@ -70,14 +69,8 @@ function parseInput(body) {
   if (p.method !== "mobile_money" && p.method !== "card") {
     throw new HttpError(400, "Choose a payment method");
   }
-  const payment = { method: p.method };
-  if (p.method === "mobile_money") {
-    if (!NETWORKS.includes(p.network)) throw new HttpError(400, "Choose a Mobile Money network");
-    const momo = typeof p.momoNumber === "string" ? p.momoNumber.replace(/\s/g, "") : "";
-    if (!PHONE_RE.test(momo)) throw new HttpError(400, "Enter a valid Mobile Money number");
-    payment.network = p.network;
-    payment.momoNumber = momo;
-  }
+  // Paystack's hosted checkout collects the actual Mobile Money provider and number.
+  // Do not collect these details here and silently ignore them.
 
   return { key, address, phone, payment };
 }
@@ -285,8 +278,6 @@ exports.createOrder = asyncHandler(async (req, res) => {
     const payment = {
       provider: "paystack",
       method: input.payment.method,
-      network: input.payment.network || "",
-      momoLast4: input.payment.momoNumber ? input.payment.momoNumber.slice(-4) : "",
       status: "pending",
       reference: createReference(orderId),
       authorizationUrl: "",
