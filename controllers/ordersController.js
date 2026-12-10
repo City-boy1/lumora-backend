@@ -446,6 +446,9 @@ exports.cancelSubOrder = asyncHandler(async (req, res) => {
 
   const order = await ShopOrder.findOne({ _id: id, buyer: req.user.id }).lean();
   if (!order) throw new HttpError(404, "Order not found");
+  if (order.payment?.status !== "paid") {
+    throw new HttpError(409, "You can cancel this seller's order after payment has been confirmed.");
+  }
 
   const current = await SubOrder.findOne({ _id: subOrderId, order: order._id, buyer: req.user.id })
     .select("status cancelRequest")
