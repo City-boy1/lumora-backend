@@ -39,8 +39,18 @@ async function autoApproveRequests() {
 // Seller never confirmed a placed order
 async function autoCancelStale() {
   const cutoff = new Date(Date.now() - AUTO_CANCEL_HOURS * HOUR);
-  const due = await SubOrder.find({ status: "placed", createdAt: { $lte: cutoff } })
-    .select("_id").limit(BATCH).lean();
+
+  // Orders are created before Paystack checkout. Never auto-cancel an unpaid
+  // order merely because the seller cannot see or act on it yet.
+  const paidOrders = await ShopOrder.find({ "payment.status": "paid" }).select("_id").lean();
+  const paidOrderIds = paidOrders.map((order) => order._id);
+  if (!paidOrderIds.length) return;
+
+  const due = await SubOrder.find({
+    order: { $in: paidOrderIds },
+    status: "placed",
+    createdAt: { $lte: cutoff },
+  }).select("_id").limit(BATCH).lean();
 
   for (const d of due) {
     const sub = await cancelSubOrder({
