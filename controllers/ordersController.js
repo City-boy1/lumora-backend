@@ -10,7 +10,7 @@ const Dispute = require("../models/dispute");
 const { notifyDisputeOpened } = require("../utils/disputeNotify");
 const { saveDisputePhotos, deleteDisputePhotos } = require("../middleware/uploadDisputePhotos");
 const { getHiddenSellerIds } = require("../utils/visibility");
-const { startPayment } = require("../services/paymentService");
+const { startPayment, createReference } = require("../services/paymentService");
 const { notifyOrderPlaced, notifyCancelled } = require("../utils/orderNotify");
 const { notifyLowStock } = require("../utils/stockNotify");
 const { HttpError, asyncHandler } = require("../utils/validate");
@@ -151,7 +151,14 @@ exports.createOrder = asyncHandler(async (req, res) => {
 
   // Same key from the same buyer = same order (double click, retry)
   const existing = await ShopOrder.findOne({ buyer: buyerId, idempotencyKey: input.key }).lean();
-  if (existing) return res.status(200).json({ order: await fullOrder(existing) });
+  if (existing) {
+    const shaped = await fullOrder(existing);
+    return res.status(200).json({
+      order: shaped,
+      authorizationUrl: existing.payment?.authorizationUrl || "",
+      paymentStatus: existing.payment?.status || "pending",
+    });
+  }
 
   // 1. The cart comes from the database, never from the request
   const cart = await ShoppingCart.findOne({ user: buyerId }).lean();
@@ -273,14 +280,20 @@ exports.createOrder = asyncHandler(async (req, res) => {
       }
     }
 
-    // 7. Payment goes through one service (simulated for now)
+    // 7. Initialize Paystack checkout. A pending transaction is NOT a paid order.
+    const buyer = await User.findById(buyerId).select("email").lean();
+    if (!buyer?.email) throw new HttpError(400, "Your account needs a valid email before checkout.");
+    const paymentReference = createReference(orderId);
+    const frontendUrl = (process.env.CLIENT_URL || process.env.CLIENT_ORIGIN || "http://localhost:5173").split(",")[0].replace(/\\/+$/, "");
     const payment = await startPayment({
-      orderId,
+      reference: paymentReference,
       amount: grandTotal,
-      method: input.payment.method,
-      network: input.payment.network,
-      momoNumber: input.payment.momoNumber,
+      email: buyer.email,
+      callbackUrl: `${frontendUrl}/orders/${orderId}/confirmation`,
     });
+    payment.method = input.payment.method;
+    payment.network = input.payment.network || "";
+    payment.momoLast4 = input.payment.momoNumber ? input.payment.momoNumber.slice(-4) : "";
 
     // 6. Create the order and one sub-order per seller
     const now = new Date();
@@ -332,7 +345,11 @@ exports.createOrder = asyncHandler(async (req, res) => {
 
         await notifyLowStock(reserved);
 
-    return res.status(201).json({ order: shapeOrder(orderObj, subs) });
+    return res.status(201).json({
+      order: shapeOrder(orderObj, subs),
+      authorizationUrl: orderObj.payment?.authorizationUrl || "",
+      paymentStatus: orderObj.payment?.status || "pending",
+    });
   } catch (err) {
     await release();
     if (orderCreated) {
@@ -482,11 +499,17 @@ exports.confirmReceived = asyncHandler(async (req, res) => {
   }
 
   const now = new Date();
-  await SubOrder.updateOne(
+  const updated = await SubOrder.findOneAndUpdate(
     { _id: sub._id, buyer: req.user.id, status: "delivered", receivedAt: null },
-    { $set: { receivedAt: now } }
-  );
-  return res.status(200).json({ ok: true, receivedAt: now });
+    { $set: { receivedAt: now, payoutStatus: "eligible" } },
+    { returnDocument: "after" }
+  ).lean();
+  if (!updated && !sub.receivedAt) throw new HttpError(409, "This order changed. Refresh and try again.");
+  return res.status(200).json({
+    ok: true,
+    receivedAt: updated?.receivedAt || sub.receivedAt,
+    payoutStatus: updated?.payoutStatus || sub.payoutStatus || "eligible",
+  });
 });
 
 /* POST /api/orders/:id/report  (multipart: subOrderId, reason, message, images[0..3]) */
