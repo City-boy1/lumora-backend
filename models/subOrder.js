@@ -53,6 +53,13 @@ const subOrderSchema = new Schema(
     },
     deliveredAt: Date,
     receivedAt: Date,
+    sellerAmount: { type: Number, default: 0, min: 0 },
+    platformFee: { type: Number, default: 0, min: 0 },
+    payoutStatus: {
+      type: String,
+      enum: ["not_ready", "eligible", "queued", "paid", "held"],
+      default: "not_ready",
+    },
   },
   { timestamps: true }
 );
