@@ -350,7 +350,7 @@ exports.createOrder = asyncHandler(async (req, res) => {
     try {
       const buyer = await User.findById(buyerId).select("email").lean();
       if (!buyer?.email) throw new Error("Your account needs a valid email before checkout.");
-      const frontendUrl = (process.env.CLIENT_URL || process.env.CLIENT_ORIGIN || "http://localhost:5173").split(",")[0].replace(/\\/+$/, "");
+      const frontendUrl = (process.env.CLIENT_URL || process.env.CLIENT_ORIGIN || "http://localhost:5173").split(",")[0].replace(/\/+$/, "");
       paymentInitializationAttempted = true;
       const checkout = await startPayment({
         reference: orderObj.payment.reference,
