@@ -522,8 +522,11 @@ async function loadOwnSub(req) {
 
 /* PATCH /api/orders/:id/confirm-received  { subOrderId } */
 exports.confirmReceived = asyncHandler(async (req, res) => {
-  const { sub } = await loadOwnSub(req);
+  const { order, sub } = await loadOwnSub(req);
 
+  if (order.payment?.status !== "paid") {
+    throw new HttpError(409, "Payment for this order has not been confirmed yet.");
+  }
   if (sub.receivedAt) return res.status(200).json({ ok: true, receivedAt: sub.receivedAt }); // already done
   if (!inWindow(sub)) {
     throw new HttpError(409, `The ${CONFIRM_WINDOW_DAYS}-day window to confirm this order has passed.`);
