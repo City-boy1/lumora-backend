@@ -118,7 +118,7 @@ exports.initializeForBuyer = asyncHandler(async (req, res) => {
 
   const buyer = await User.findById(req.user.id).select("email").lean();
   if (!buyer?.email) throw new HttpError(400, "Your account needs a valid email before checkout.");
-  const frontendUrl = (process.env.CLIENT_URL || process.env.CLIENT_ORIGIN || "http://localhost:5173").split(",")[0].replace(/\\/+$/, "");
+  const frontendUrl = (process.env.CLIENT_URL || process.env.CLIENT_ORIGIN || "http://localhost:5173").split(",")[0].replace(/\/+$/, "");
   const checkout = await startPayment({
     reference: order.payment.reference,
     amount: order.grandTotal,
