@@ -41,18 +41,20 @@ async function autoCancelStale() {
   const cutoff = new Date(Date.now() - AUTO_CANCEL_HOURS * HOUR);
 
   // Orders are created before Paystack checkout. Never auto-cancel an unpaid
-  // order merely because the seller cannot see or act on it yet.
-  const paidOrders = await ShopOrder.find({ "payment.status": "paid" }).select("_id").lean();
-  const paidOrderIds = paidOrders.map((order) => order._id);
-  if (!paidOrderIds.length) return;
+  // order merely because the seller cannot see or act on it yet. Start with a
+  // bounded set of old sub-orders, then check only their parent orders.
+  const candidates = await SubOrder.find({ status: "placed", createdAt: { $lte: cutoff } })
+    .select("_id order").limit(BATCH).lean();
+  if (!candidates.length) return;
 
-  const due = await SubOrder.find({
-    order: { $in: paidOrderIds },
-    status: "placed",
-    createdAt: { $lte: cutoff },
-  }).select("_id").limit(BATCH).lean();
+  const paidOrders = await ShopOrder.find({
+    _id: { $in: candidates.map((sub) => sub.order) },
+    "payment.status": "paid",
+  }).select("_id").lean();
+  const paidOrderIds = new Set(paidOrders.map((order) => String(order._id)));
 
-  for (const d of due) {
+  for (const d of candidates) {
+    if (!paidOrderIds.has(String(d.order))) continue;
     const sub = await cancelSubOrder({
       filter: { _id: d._id, status: "placed" },
       role: "system",
