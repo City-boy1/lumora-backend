@@ -13,38 +13,55 @@ async function markPaid(reference, verified) {
   if (verified?.status !== "success" || verified?.currency !== "GHS") return null;
   const order = await ShopOrder.findOne({ "payment.reference": reference });
   if (!order) return null;
-
   if (Number(verified.amount) !== amountInPesewas(order.grandTotal)) return null;
   if (String(verified.reference) !== String(order.payment.reference)) return null;
 
-  const updated = await ShopOrder.findOneAndUpdate(
-    { _id: order._id, "payment.status": { $in: ["pending", "processing"] } },
-    {
-      $set: {
-        "payment.status": "paid",
-        "payment.paidAt": verified.paid_at ? new Date(verified.paid_at) : new Date(),
-        "payment.gatewayTransactionId": String(verified.id || ""),
-        "payment.channel": verified.channel || "",
-        "payment.initializationStatus": "initialized",
+  let current = order;
+  if (order.payment?.status === "pending") {
+    current = await ShopOrder.findOneAndUpdate(
+      { _id: order._id, "payment.status": "pending" },
+      {
+        $set: {
+          "payment.status": "paid",
+          "payment.paidAt": verified.paid_at ? new Date(verified.paid_at) : new Date(),
+          "payment.gatewayTransactionId": String(verified.id || ""),
+          "payment.channel": verified.channel || "",
+          "payment.initializationStatus": "initialized",
+        },
       },
-    },
-    { new: true }
-  );
-
-  if (updated) {
-    const commissionBps = Number(process.env.PLATFORM_COMMISSION_BPS || 0);
-    const safeBps = Number.isInteger(commissionBps) && commissionBps >= 0 && commissionBps <= 5000 ? commissionBps : 0;
-    const subs = await SubOrder.find({ order: order._id }).select("_id subtotal").lean();
-    for (const sub of subs) {
-      const platformFee = Math.round(Number(sub.subtotal) * safeBps) / 10000;
-      const sellerAmount = Math.max(0, Math.round((Number(sub.subtotal) - platformFee) * 100) / 100);
-      await SubOrder.updateOne(
-        { _id: sub._id, order: order._id },
-        { $set: { sellerAmount, platformFee, payoutStatus: "held" } }
-      );
-    }
+      { new: true }
+    ) || await ShopOrder.findById(order._id);
   }
-  return updated || order;
+
+  // Re-run these idempotent calculations even on webhook retries. This recovers
+  // if a previous process stopped after marking the order paid but before saving
+  // every seller's payable amount.
+  if (current?.payment?.status !== "paid") return null;
+
+  const commissionBps = Number(process.env.PLATFORM_COMMISSION_BPS || 0);
+  const safeBps = Number.isInteger(commissionBps) && commissionBps >= 0 && commissionBps <= 5000 ? commissionBps : 0;
+  const subs = await SubOrder.find({ order: order._id }).select("_id subtotal payoutStatus receivedAt").lean();
+  const allCancelled = subs.length > 0 && subs.every((sub) => sub.payoutStatus === "cancelled");
+  if (allCancelled) {
+    await ShopOrder.updateOne(
+      { _id: order._id, "payment.status": "paid" },
+      { $set: { "payment.refundStatus": "pending_review" } }
+    );
+  }
+
+  for (const sub of subs) {
+    const platformFee = Math.round(Number(sub.subtotal) * safeBps) / 10000;
+    const sellerAmount = Math.max(0, Math.round((Number(sub.subtotal) - platformFee) * 100) / 100);
+    await SubOrder.updateOne(
+      { _id: sub._id, order: order._id },
+      { $set: {
+        sellerAmount,
+        platformFee,
+        payoutStatus: sub.receivedAt ? "eligible" : (sub.payoutStatus === "cancelled" ? "held" : "held"),
+      } }
+    );
+  }
+  return current;
 }
 
 exports.initializeForBuyer = asyncHandler(async (req, res) => {
