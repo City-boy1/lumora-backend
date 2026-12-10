@@ -87,40 +87,13 @@ async function verifyPayment(reference) {
 }
 
 function verifyWebhookSignature(rawBody, headers = {}) {
-  if (!Buffer.isBuffer(rawBody)) return false;
-
-  const modernHeader = headers["paystack-signature"];
-  const signingSecret = process.env.PAYSTACK_WEBHOOK_SECRET;
-
-  if (modernHeader && signingSecret) {
-    const fields = String(modernHeader).split(",");
-    const timestamp = fields.find((part) => part.startsWith("t="))?.slice(2);
-    const signatures = fields
-      .filter((part) => part.startsWith("v1="))
-      .map((part) => part.slice(3).split(":").slice(1).join(":"))
-      .filter((value) => /^[a-f0-9]{128}$/i.test(value));
-
-    const seconds = Number(timestamp);
-    if (!Number.isFinite(seconds) || Math.abs(Date.now() / 1000 - seconds) > 300) return false;
-
-    const expected = crypto.createHmac("sha512", signingSecret)
-      .update(timestamp)
-      .update(".")
-      .update(rawBody)
-      .digest();
-
-    return signatures.some((signature) => {
-      const received = Buffer.from(signature, "hex");
-      return received.length === expected.length && crypto.timingSafeEqual(expected, received);
-    });
-  }
-
-  const legacyHeader = headers["x-paystack-signature"];
+  const signature = headers["x-paystack-signature"];
   const secret = process.env.PAYSTACK_SECRET_KEY;
-  if (!legacyHeader || !secret || !/^[a-f0-9]{128}$/i.test(String(legacyHeader))) return false;
-
+  if (!Buffer.isBuffer(rawBody) || !signature || !secret || !/^[a-f0-9]{128}$/i.test(String(signature))) {
+    return false;
+  }
   const expected = crypto.createHmac("sha512", secret).update(rawBody).digest();
-  const received = Buffer.from(String(legacyHeader), "hex");
+  const received = Buffer.from(String(signature), "hex");
   return received.length === expected.length && crypto.timingSafeEqual(expected, received);
 }
 
