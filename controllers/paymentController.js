@@ -18,8 +18,9 @@ async function markPaid(reference, verified) {
   if (String(verified.reference) !== String(order.payment.reference)) return null;
 
   let current = order;
+  let updated = null;
   if (order.payment?.status === "pending") {
-    current = await ShopOrder.findOneAndUpdate(
+    updated = await ShopOrder.findOneAndUpdate(
       { _id: order._id, "payment.status": "pending" },
       {
         $set: {
@@ -31,7 +32,8 @@ async function markPaid(reference, verified) {
         },
       },
       { new: true }
-    ) || await ShopOrder.findById(order._id);
+    );
+    current = updated || await ShopOrder.findById(order._id);
   }
 
   // Re-run these idempotent calculations even on webhook retries. This recovers
