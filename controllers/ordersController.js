@@ -11,7 +11,7 @@ const { notifyDisputeOpened } = require("../utils/disputeNotify");
 const { saveDisputePhotos, deleteDisputePhotos } = require("../middleware/uploadDisputePhotos");
 const { getHiddenSellerIds } = require("../utils/visibility");
 const { startPayment, createReference } = require("../services/paymentService");
-const { notifyOrderPlaced, notifyCancelled } = require("../utils/orderNotify");
+const { notifyCancelled } = require("../utils/orderNotify");
 const { notifyLowStock } = require("../utils/stockNotify");
 const { HttpError, asyncHandler } = require("../utils/validate");
 const { cancelSubOrder: cancelSubOrderNow } = require("../services/cancelService");
@@ -364,10 +364,9 @@ exports.createOrder = asyncHandler(async (req, res) => {
     // 8. Clear the saved cart (best effort: the order already exists)
     await quiet(ShoppingCart.updateOne({ user: buyerId }, { $set: { lines: [] } }));
 
-    // 9. Notifications (best effort)
-    await notifyOrderPlaced({ order: orderObj, subOrders: subs, buyerId });
-
-        await notifyLowStock(reserved);
+    // Stock notifications may be sent when the reservation is made.
+    // Order notifications are sent only after Paystack verifies payment.
+    await notifyLowStock(reserved);
 
     return res.status(201).json({
       order: shapeOrder(orderObj, subs),
