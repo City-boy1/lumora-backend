@@ -3,6 +3,7 @@ const ShopOrder = require("../models/shopOrder");
 const SubOrder = require("../models/subOrder");
 const { verifyPayment, verifyWebhookSignature, startPayment } = require("../services/paymentService");
 const User = require("../models/user");
+const { notifyOrderPlaced } = require("../utils/orderNotify");
 const { HttpError, asyncHandler } = require("../utils/validate");
 
 function amountInPesewas(value) {
@@ -60,6 +61,10 @@ async function markPaid(reference, verified) {
         payoutStatus: sub.receivedAt && sub.status !== "cancelled" ? "eligible" : "held",
       } }
     );
+  }
+  if (updated) {
+    const freshSubs = await SubOrder.find({ order: order._id }).lean();
+    await notifyOrderPlaced({ order: current, subOrders: freshSubs, buyerId: order.buyer });
   }
   return current;
 }
