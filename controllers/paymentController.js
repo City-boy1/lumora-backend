@@ -19,9 +19,13 @@ async function markPaid(reference, verified) {
 
   let current = order;
   let updated = null;
-  if (order.payment?.status === "pending") {
+
+  // A buyer may finish a Paystack checkout after the order was cancelled.
+  // Record the real successful charge anyway; the all-cancelled check below
+  // flags it for refund review instead of silently losing the payment.
+  if (["pending", "cancelled"].includes(order.payment?.status)) {
     updated = await ShopOrder.findOneAndUpdate(
-      { _id: order._id, "payment.status": "pending" },
+      { _id: order._id, "payment.status": { $in: ["pending", "cancelled"] } },
       {
         $set: {
           "payment.status": "paid",
@@ -77,6 +81,9 @@ exports.initializeForBuyer = asyncHandler(async (req, res) => {
   const order = await ShopOrder.findOne({ _id: id, buyer: req.user.id });
   if (!order) throw new HttpError(404, "Order not found.");
   if (order.payment?.status === "paid") return res.status(200).json({ paymentStatus: "paid", authorizationUrl: "" });
+  if (order.payment?.status === "cancelled") {
+    throw new HttpError(409, "This order was cancelled. If you already completed payment, contact support so the payment can be checked.");
+  }
   if (order.payment?.provider !== "paystack" || !order.payment?.reference) {
     throw new HttpError(409, "This order has no valid Paystack payment reference.");
   }
