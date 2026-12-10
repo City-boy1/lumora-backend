@@ -25,6 +25,7 @@ const orderSchema = new Schema(
       momoLast4: { type: String, default: "" },
       status: String,
       reference: String,
+      commissionBps: { type: Number, default: 0, min: 0, max: 5000 },
       authorizationUrl: { type: String, default: "" },
       accessCode: { type: String, default: "" },
       initializationStatus: { type: String, enum: ["not_started", "initialized", "failed"], default: "not_started" },
