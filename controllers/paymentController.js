@@ -40,8 +40,8 @@ async function markPaid(reference, verified) {
 
   const commissionBps = Number(process.env.PLATFORM_COMMISSION_BPS || 0);
   const safeBps = Number.isInteger(commissionBps) && commissionBps >= 0 && commissionBps <= 5000 ? commissionBps : 0;
-  const subs = await SubOrder.find({ order: order._id }).select("_id subtotal payoutStatus receivedAt").lean();
-  const allCancelled = subs.length > 0 && subs.every((sub) => sub.payoutStatus === "cancelled");
+  const subs = await SubOrder.find({ order: order._id }).select("_id subtotal payoutStatus receivedAt status").lean();
+  const allCancelled = subs.length > 0 && subs.every((sub) => sub.status === "cancelled");
   if (allCancelled) {
     await ShopOrder.updateOne(
       { _id: order._id, "payment.status": "paid" },
@@ -57,7 +57,7 @@ async function markPaid(reference, verified) {
       { $set: {
         sellerAmount,
         platformFee,
-        payoutStatus: sub.receivedAt ? "eligible" : (sub.payoutStatus === "cancelled" ? "held" : "held"),
+        payoutStatus: sub.receivedAt && sub.status !== "cancelled" ? "eligible" : "held",
       } }
     );
   }
