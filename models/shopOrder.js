@@ -25,6 +25,8 @@ const orderSchema = new Schema(
       momoLast4: { type: String, default: "" },
       status: String,
       reference: String,
+      authorizationUrl: { type: String, default: "" },
+      accessCode: { type: String, default: "" },
       paidAt: Date,
       amount: Number,
       currency: { type: String, default: "GHS" },
