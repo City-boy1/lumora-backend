@@ -157,6 +157,7 @@ exports.createOrder = asyncHandler(async (req, res) => {
       order: shaped,
       authorizationUrl: existing.payment?.authorizationUrl || "",
       paymentStatus: existing.payment?.status || "pending",
+      paymentInitializationStatus: existing.payment?.initializationStatus || "failed",
     });
   }
 
@@ -280,20 +281,20 @@ exports.createOrder = asyncHandler(async (req, res) => {
       }
     }
 
-    // 7. Initialize Paystack checkout. A pending transaction is NOT a paid order.
-    const buyer = await User.findById(buyerId).select("email").lean();
-    if (!buyer?.email) throw new HttpError(400, "Your account needs a valid email before checkout.");
-    const paymentReference = createReference(orderId);
-    const frontendUrl = (process.env.CLIENT_URL || process.env.CLIENT_ORIGIN || "http://localhost:5173").split(",")[0].replace(/\\/+$/, "");
-    const payment = await startPayment({
-      reference: paymentReference,
+    // Persist the pending order before calling Paystack. Payment initialization can be retried safely.
+    const payment = {
+      provider: "paystack",
+      method: input.payment.method,
+      network: input.payment.network || "",
+      momoLast4: input.payment.momoNumber ? input.payment.momoNumber.slice(-4) : "",
+      status: "pending",
+      reference: createReference(orderId),
+      authorizationUrl: "",
+      accessCode: "",
       amount: grandTotal,
-      email: buyer.email,
-      callbackUrl: `${frontendUrl}/orders/${orderId}/confirmation`,
-    });
-    payment.method = input.payment.method;
-    payment.network = input.payment.network || "";
-    payment.momoLast4 = input.payment.momoNumber ? input.payment.momoNumber.slice(-4) : "";
+      currency: "GHS",
+      initializationStatus: "not_started",
+    };
 
     // 6. Create the order and one sub-order per seller
     const now = new Date();
@@ -337,6 +338,38 @@ exports.createOrder = asyncHandler(async (req, res) => {
     const subs = inserted.map((d) => d.toObject());
     const orderObj = order.toObject();
 
+    // Payment initialization happens only after the order and its seller sub-orders are durable.
+    try {
+      const buyer = await User.findById(buyerId).select("email").lean();
+      if (!buyer?.email) throw new Error("Your account needs a valid email before checkout.");
+      const frontendUrl = (process.env.CLIENT_URL || process.env.CLIENT_ORIGIN || "http://localhost:5173").split(",")[0].replace(/\\/+$/, "");
+      const checkout = await startPayment({
+        reference: orderObj.payment.reference,
+        amount: grandTotal,
+        email: buyer.email,
+        callbackUrl: `${frontendUrl}/orders/${orderId}/confirmation`,
+        method: input.payment.method,
+      });
+      await ShopOrder.updateOne(
+        { _id: orderId, "payment.status": "pending" },
+        { $set: {
+          "payment.authorizationUrl": checkout.authorizationUrl,
+          "payment.accessCode": checkout.accessCode,
+          "payment.initializationStatus": "initialized",
+        } }
+      );
+      orderObj.payment.authorizationUrl = checkout.authorizationUrl;
+      orderObj.payment.accessCode = checkout.accessCode;
+      orderObj.payment.initializationStatus = "initialized";
+    } catch (paymentError) {
+      console.error("Paystack initialization failed for order", String(orderId), paymentError.message);
+      await ShopOrder.updateOne(
+        { _id: orderId, "payment.status": "pending" },
+        { $set: { "payment.initializationStatus": "failed" } }
+      );
+      orderObj.payment.initializationStatus = "failed";
+    }
+
     // 8. Clear the saved cart (best effort: the order already exists)
     await quiet(ShoppingCart.updateOne({ user: buyerId }, { $set: { lines: [] } }));
 
@@ -349,12 +382,13 @@ exports.createOrder = asyncHandler(async (req, res) => {
       order: shapeOrder(orderObj, subs),
       authorizationUrl: orderObj.payment?.authorizationUrl || "",
       paymentStatus: orderObj.payment?.status || "pending",
+      paymentInitializationStatus: orderObj.payment?.initializationStatus || "failed",
     });
   } catch (err) {
     await release();
     if (orderCreated) {
-      await quiet(ShopOrder.deleteOne({ _id: orderId }));
-      await quiet(SubOrder.deleteMany({ order: orderId }));
+      // Once an order exists, do not delete it here: payment may already have been initialized.
+      // Reconciliation and explicit cancellation handle persisted orders.
     }
     // Two requests with the same key at once: the loser returns the winner's order
     if (err?.code === 11000 && err.keyPattern?.idempotencyKey) {
