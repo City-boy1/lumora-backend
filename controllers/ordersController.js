@@ -385,11 +385,9 @@ exports.createOrder = asyncHandler(async (req, res) => {
       paymentInitializationStatus: orderObj.payment?.initializationStatus || "failed",
     });
   } catch (err) {
-    await release();
-    if (orderCreated) {
-      // Once an order exists, do not delete it here: payment may already have been initialized.
-      // Reconciliation and explicit cancellation handle persisted orders.
-    }
+    // Stock is restored only if no order was persisted. Once persisted, the order
+    // owns the reservation and must be reconciled/cancelled through the order flow.
+    if (!orderCreated) await release();
     // Two requests with the same key at once: the loser returns the winner's order
     if (err?.code === 11000 && err.keyPattern?.idempotencyKey) {
       const won = await ShopOrder.findOne({ buyer: buyerId, idempotencyKey: input.key }).lean();
