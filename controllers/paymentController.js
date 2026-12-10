@@ -48,8 +48,8 @@ async function markPaid(reference, verified) {
   const commissionBps = Number(order.payment?.commissionBps ?? 0);
   const safeBps = Number.isInteger(commissionBps) && commissionBps >= 0 && commissionBps <= 5000 ? commissionBps : 0;
   const subs = await SubOrder.find({ order: order._id }).select("_id subtotal payoutStatus receivedAt status").lean();
-  const allCancelled = subs.length > 0 && subs.every((sub) => sub.status === "cancelled");
-  if (allCancelled) {
+  const hasCancelledSubs = subs.some((sub) => sub.status === "cancelled");
+  if (hasCancelledSubs) {
     await ShopOrder.updateOne(
       { _id: order._id, "payment.status": "paid" },
       { $set: { "payment.refundStatus": "pending_review" } }
@@ -68,8 +68,8 @@ async function markPaid(reference, verified) {
       } }
     );
   }
-  if (updated) {
-    const freshSubs = await SubOrder.find({ order: order._id }).lean();
+  if (updated && subs.some((sub) => sub.status !== "cancelled")) {
+    const freshSubs = await SubOrder.find({ order: order._id, status: { $ne: "cancelled" } }).lean();
     await notifyOrderPlaced({ order: current, subOrders: freshSubs, buyerId: order.buyer });
   }
   return current;
