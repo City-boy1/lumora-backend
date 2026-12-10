@@ -259,6 +259,7 @@ exports.createOrder = asyncHandler(async (req, res) => {
 
   const orderId = new mongoose.Types.ObjectId();
   let orderCreated = false;
+  let paymentInitializationAttempted = false;
 
   try {
     for (const g of groupList) {
@@ -280,6 +281,10 @@ exports.createOrder = asyncHandler(async (req, res) => {
       method: input.payment.method,
       status: "pending",
       reference: createReference(orderId),
+      commissionBps: (() => {
+        const configured = Number(process.env.PLATFORM_COMMISSION_BPS || 0);
+        return Number.isInteger(configured) && configured >= 0 && configured <= 5000 ? configured : 0;
+      })(),
       authorizationUrl: "",
       accessCode: "",
       amount: grandTotal,
@@ -334,6 +339,7 @@ exports.createOrder = asyncHandler(async (req, res) => {
       const buyer = await User.findById(buyerId).select("email").lean();
       if (!buyer?.email) throw new Error("Your account needs a valid email before checkout.");
       const frontendUrl = (process.env.CLIENT_URL || process.env.CLIENT_ORIGIN || "http://localhost:5173").split(",")[0].replace(/\\/+$/, "");
+      paymentInitializationAttempted = true;
       const checkout = await startPayment({
         reference: orderObj.payment.reference,
         amount: grandTotal,
@@ -375,9 +381,16 @@ exports.createOrder = asyncHandler(async (req, res) => {
       paymentInitializationStatus: orderObj.payment?.initializationStatus || "failed",
     });
   } catch (err) {
-    // Stock is restored only if no order was persisted. Once persisted, the order
-    // owns the reservation and must be reconciled/cancelled through the order flow.
-    if (!orderCreated) await release();
+    // If persistence failed before contacting Paystack, remove incomplete records
+    // and restore the reservation. Once a request reached Paystack, preserve the
+    // order because the remote result may be ambiguous and must be reconciled.
+    if (orderCreated && !paymentInitializationAttempted) {
+      await quiet(SubOrder.deleteMany({ order: orderId }));
+      await quiet(ShopOrder.deleteOne({ _id: orderId, "payment.status": "pending" }));
+      await release();
+    } else if (!orderCreated) {
+      await release();
+    }
     // Two requests with the same key at once: the loser returns the winner's order
     if (err?.code === 11000 && err.keyPattern?.idempotencyKey) {
       const won = await ShopOrder.findOne({ buyer: buyerId, idempotencyKey: input.key }).lean();
