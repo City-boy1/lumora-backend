@@ -43,7 +43,7 @@ async function requestPaystack(path, { method = "GET", body } = {}) {
   return payload.data;
 }
 
-async function startPayment({ reference, amount, email, callbackUrl }) {
+async function startPayment({ reference, amount, email, callbackUrl, method = "card" }) {
   const amountMinor = Math.round(Number(amount) * 100);
   if (!Number.isSafeInteger(amountMinor) || amountMinor < 1) {
     throw new Error("Invalid payment amount.");
@@ -58,7 +58,7 @@ async function startPayment({ reference, amount, email, callbackUrl }) {
       currency: "GHS",
       reference,
       callback_url: callbackUrl,
-      channels: ["card", "mobile_money"],
+      channels: [method === "mobile_money" ? "mobile_money" : "card"],
       metadata: { orderReference: reference },
     },
   });
