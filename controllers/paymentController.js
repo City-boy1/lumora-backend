@@ -50,7 +50,7 @@ async function markPaid(reference, verified) {
   }
 
   for (const sub of subs) {
-    const platformFee = Math.round(Number(sub.subtotal) * safeBps) / 10000;
+    const platformFee = Math.round((Number(sub.subtotal) * safeBps / 10000) * 100) / 100;
     const sellerAmount = Math.max(0, Math.round((Number(sub.subtotal) - platformFee) * 100) / 100);
     await SubOrder.updateOne(
       { _id: sub._id, order: order._id },
