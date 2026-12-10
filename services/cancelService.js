@@ -31,10 +31,19 @@ async function cancelSubOrder({ filter, role, actorId, reason, sellerFault = fal
     );
   }
 
-  // Simulated refund once every part of the order is cancelled
+  // Never claim a refund was sent. Paid cancellations require a real provider refund workflow.
   const all = await SubOrder.find({ order: sub.order }).select("status").lean();
-  if (all.every((s) => s.status === "cancelled")) {
-    await quiet(ShopOrder.updateOne({ _id: sub.order }, { $set: { "payment.status": "refunded" } }));
+  const order = await ShopOrder.findById(sub.order).select("payment.status").lean();
+  if (order?.payment?.status === "pending" && all.every((s) => s.status === "cancelled")) {
+    await quiet(ShopOrder.updateOne(
+      { _id: sub.order, "payment.status": "pending" },
+      { $set: { "payment.status": "cancelled" } }
+    ));
+  } else if (order?.payment?.status === "paid") {
+    await quiet(ShopOrder.updateOne(
+      { _id: sub.order, "payment.status": "paid" },
+      { $set: { "payment.refundStatus": "pending_review" } }
+    ));
   }
   return sub;
 }
