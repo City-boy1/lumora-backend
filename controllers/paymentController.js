@@ -1,7 +1,8 @@
 const mongoose = require("mongoose");
 const ShopOrder = require("../models/shopOrder");
 const SubOrder = require("../models/subOrder");
-const { verifyPayment, verifyWebhookSignature } = require("../services/paymentService");
+const { verifyPayment, verifyWebhookSignature, startPayment } = require("../services/paymentService");
+const User = require("../models/user");
 const { HttpError, asyncHandler } = require("../utils/validate");
 
 function amountInPesewas(value) {
@@ -45,6 +46,44 @@ async function markPaid(reference, verified) {
   }
   return updated || order;
 }
+
+exports.initializeForBuyer = asyncHandler(async (req, res) => {
+  const { id } = req.params;
+  if (!mongoose.isValidObjectId(id)) throw new HttpError(400, "Invalid order.");
+  const order = await ShopOrder.findOne({ _id: id, buyer: req.user.id });
+  if (!order) throw new HttpError(404, "Order not found.");
+  if (order.payment?.status === "paid") return res.status(200).json({ paymentStatus: "paid", authorizationUrl: "" });
+  if (order.payment?.provider !== "paystack" || !order.payment?.reference) {
+    throw new HttpError(409, "This order has no valid Paystack payment reference.");
+  }
+  if (order.payment?.authorizationUrl) {
+    return res.status(200).json({ paymentStatus: "pending", authorizationUrl: order.payment.authorizationUrl });
+  }
+
+  const buyer = await User.findById(req.user.id).select("email").lean();
+  if (!buyer?.email) throw new HttpError(400, "Your account needs a valid email before checkout.");
+  const frontendUrl = (process.env.CLIENT_URL || process.env.CLIENT_ORIGIN || "http://localhost:5173").split(",")[0].replace(/\\/+$/, "");
+  const checkout = await startPayment({
+    reference: order.payment.reference,
+    amount: order.grandTotal,
+    email: buyer.email,
+    callbackUrl: `${frontendUrl}/orders/${order._id}/confirmation`,
+    method: order.payment.method,
+  });
+  await ShopOrder.updateOne(
+    { _id: order._id, buyer: req.user.id, "payment.status": "pending", "payment.authorizationUrl": "" },
+    { $set: {
+      "payment.authorizationUrl": checkout.authorizationUrl,
+      "payment.accessCode": checkout.accessCode,
+      "payment.initializationStatus": "initialized",
+    } }
+  );
+  const fresh = await ShopOrder.findById(order._id).select("payment").lean();
+  return res.status(200).json({
+    paymentStatus: fresh?.payment?.status || "pending",
+    authorizationUrl: fresh?.payment?.authorizationUrl || checkout.authorizationUrl,
+  });
+});
 
 exports.verifyForBuyer = asyncHandler(async (req, res) => {
   const { id } = req.params;
