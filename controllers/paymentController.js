@@ -39,7 +39,7 @@ async function markPaid(reference, verified) {
   // every seller's payable amount.
   if (current?.payment?.status !== "paid") return null;
 
-  const commissionBps = Number(process.env.PLATFORM_COMMISSION_BPS || 0);
+  const commissionBps = Number(order.payment?.commissionBps ?? 0);
   const safeBps = Number.isInteger(commissionBps) && commissionBps >= 0 && commissionBps <= 5000 ? commissionBps : 0;
   const subs = await SubOrder.find({ order: order._id }).select("_id subtotal payoutStatus receivedAt status").lean();
   const allCancelled = subs.length > 0 && subs.every((sub) => sub.status === "cancelled");
