@@ -120,16 +120,13 @@ exports.updateStatus = asyncHandler(async (req, res) => {
   const ownerFilter = ownerFilterFor(req);
   const current = await SubOrder.findOne({ _id: id, ...ownerFilter }).select("order status cancelRequest").lean();
   if (!current) throw new HttpError(404, "Order not found");
+  const parentOrder = await ShopOrder.findById(current.order).select("payment.status").lean();
+  if (parentOrder?.payment?.status !== "paid") {
+    throw new HttpError(409, "This order cannot be changed until Paystack confirms payment.");
+  }
 
   let sub;
   let note = "";
-
-  if (!isCancel) {
-    const order = await ShopOrder.findById(current.order).select("payment.status").lean();
-    if (order?.payment?.status !== "paid") {
-      throw new HttpError(409, "This order cannot be processed until Paystack confirms payment.");
-    }
-  }
 
   if (isCancel) {
     const declineMsg = "This order can no longer be cancelled because it is already packed, shipped or finished.";
