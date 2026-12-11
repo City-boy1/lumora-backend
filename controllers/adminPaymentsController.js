@@ -1,7 +1,7 @@
 const ShopOrder = require("../models/shopOrder");
 const SubOrder = require("../models/subOrder");
 const crypto = require("crypto");
-const { createRefund, retryRefund, listRefundBanks } = require("../services/paymentService");
+const { createRefund, retryRefund, listRefundBanks, resolveBankAccount } = require("../services/paymentService");
 const { asyncHandler, oneOf, parsePage, optionalQueryText, escapeRegex } = require("../utils/validate");
 
 const PAGE_SIZE = 25;
@@ -469,6 +469,11 @@ exports.retryOrderRefund = asyncHandler(async (req, res) => {
 
   // Atomically claim the retry so two admins cannot submit the same Paystack
   // refund twice from separate dashboard sessions.
+  const bank = await listRefundBanks();
+  const selectedBank = bank.find((item) => String(item.id) === bankId);
+  if (!selectedBank?.code) throw new HttpError(400, "The selected bank is not available for Ghana refunds.");
+  const resolved = await resolveBankAccount({ accountNumber, bankCode: selectedBank.code });
+
   const claimed = await ShopOrder.findOneAndUpdate(
     {
       _id: id,
@@ -483,7 +488,7 @@ exports.retryOrderRefund = asyncHandler(async (req, res) => {
     const response = await retryRefund({
       refundId: Number(refund.paystackRefundId),
       currency: "GHS",
-      accountNumber,
+      accountNumber: resolved.accountNumber,
       bankId,
     });
     const providerStatus = String(response?.status || "processing").toLowerCase().replace(/-/g, "_");
@@ -495,7 +500,7 @@ exports.retryOrderRefund = asyncHandler(async (req, res) => {
       action: "refund_retry_submitted", targetType: "order", targetId: id,
       targetLabel: `Order ${order.orderNumber}`,
       reason: "Customer bank details supplied for Paystack refund retry",
-      meta: { refundReference, paystackRefundId: refund.paystackRefundId, providerStatus: state },
+      meta: { refundReference, paystackRefundId: refund.paystackRefundId, providerStatus: state, bankName: selectedBank.name, accountName: resolved.accountName },
     });
     const fresh = await ShopOrder.findById(id).select("payment refunds").lean();
     res.status(202).json({
