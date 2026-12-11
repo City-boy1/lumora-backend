@@ -239,7 +239,7 @@ exports.recordSellerPayoutPaid = asyncHandler(async (req, res) => {
 exports.initiateOrderRefund = asyncHandler(async (req, res) => {
   const id = requireObjectId(req.params.id, "order id");
   const rawAmount = String(req.body?.amount ?? "").trim();
-  if (!/^\\d+(?:\\.\\d{1,2})?$/.test(rawAmount)) throw new HttpError(400, "Enter a valid refund amount with no more than two decimal places.");
+  if (!/^\d+(?:\.\d{1,2})?$/.test(rawAmount)) throw new HttpError(400, "Enter a valid refund amount with no more than two decimal places.");
   const amount = Number(rawAmount);
   const reason = requireText(req.body?.reason, { min: 3, max: 300, label: "Refund reason" });
   const adminNote = req.body?.adminNote === undefined ? "" : requireText(req.body.adminNote, { min: 1, max: 500, label: "Admin note" });
