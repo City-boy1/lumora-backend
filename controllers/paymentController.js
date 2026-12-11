@@ -179,6 +179,22 @@ exports.paystackWebhook = asyncHandler(async (req, res) => {
     return res.sendStatus(400);
   }
 
+  const refundEvents = {
+    "refund.pending": "pending",
+    "refund.processing": "processing",
+    "refund.needs-attention": "needs_attention",
+    "refund.failed": "failed",
+    "refund.processed": "processed",
+  };
+  if (refundEvents[event?.event]) {
+    const refundReference = event.data?.refund_reference || event.data?.reference;
+    if (typeof refundReference === "string" && refundReference) {
+      const adminPayments = require("./adminPaymentsController");
+      await adminPayments.applyRefundEvent(refundReference, refundEvents[event.event], event.data);
+    }
+    return res.sendStatus(200);
+  }
+
   // Acknowledge unrelated events. Paystack retries non-200 responses.
   if (event?.event !== "charge.success" || !event?.data?.reference) return res.sendStatus(200);
 
