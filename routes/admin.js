@@ -15,6 +15,7 @@ const {
 const { listSellers, suspendSeller, reinstateSeller } = require("../controllers/sellerAdminController");
 const { listDisputes, resolveDispute } = require("../controllers/adminDisputesController");
 const { listAudit } = require("../controllers/auditController");
+const { listPaymentOversight } = require("../controllers/adminPaymentsController");
 const { listSellerOpenOrders, adminCancelSubOrder } = require("../controllers/adminOrdersController");
 const { listDeletionRequests, resolveDeletionRequest } = require("../controllers/adminDeletionsController");
 
@@ -73,6 +74,8 @@ router.patch("/disputes/:id", disputeWriteLimiter, resolveDispute);
 
 router.get("/sellers/:storeId/orders", listSellerOpenOrders);
 router.patch("/sub-orders/:id/cancel", orderCancelLimiter, adminCancelSubOrder);
+
+router.get("/payments", listPaymentOversight);
 
 router.get("/audit", listAudit);
 
