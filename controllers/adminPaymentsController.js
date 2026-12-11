@@ -238,7 +238,7 @@ exports.initiateOrderRefund = asyncHandler(async (req, res) => {
   const id = requireObjectId(req.params.id, "order id");
   const amount = Number(req.body?.amount);
   const reason = requireText(req.body?.reason, { min: 3, max: 300, label: "Refund reason" });
-  const adminNote = req.body?.adminNote === undefined ? "" : requireText(req.body.adminNote, { min: 0, max: 500, label: "Admin note" });
+  const adminNote = req.body?.adminNote === undefined ? "" : requireText(req.body.adminNote, { min: 1, max: 500, label: "Admin note" });
   if (!Number.isFinite(amount) || amount <= 0 || Math.round(amount * 100) !== amount * 100) {
     throw new HttpError(400, "Enter a refund amount with no more than two decimal places.");
   }
@@ -302,16 +302,19 @@ exports.initiateOrderRefund = asyncHandler(async (req, res) => {
     });
     const providerStatus = String(response?.status || "").toLowerCase();
     const state = providerStatus === "processed" ? "processed" : "processing";
-    await ShopOrder.updateOne(
-      { _id: id, "refunds.reference": refund.reference, "refunds.status": "pending" },
-      { $set: {
-        "refunds.$.status": state,
-        "refunds.$.paystackRefundId": String(response?.id || ""),
-        "refunds.$.updatedAt": new Date(),
-        "payment.refundStatus": state === "processed" ? "processing" : "processing",
-      } }
-    );
-    if (state === "processed") await exports.applyRefundEvent(refund.reference, "processed", response);
+    if (state === "processed") {
+      await exports.applyRefundEvent(refund.reference, "processed", response);
+    } else {
+      await ShopOrder.updateOne(
+        { _id: id, "refunds.reference": refund.reference, "refunds.status": "pending" },
+        { $set: {
+          "refunds.$.status": "processing",
+          "refunds.$.paystackRefundId": String(response?.id || ""),
+          "refunds.$.updatedAt": new Date(),
+          "payment.refundStatus": "processing",
+        } }
+      );
+    }
     await logAudit(req, {
       action: "refund_initiated", targetType: "order", targetId: id,
       targetLabel: `Order ${order.orderNumber}`, reason,
