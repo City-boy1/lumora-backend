@@ -212,7 +212,7 @@ exports.recordSellerPayoutPaid = asyncHandler(async (req, res) => {
   }
   const now = new Date();
   const updated = await SubOrder.findOneAndUpdate(
-    { _id: id, payoutStatus: "queued", payoutTransferReference: "" },
+    { _id: id, payoutStatus: "queued", payoutTransferReference: { $in: ["", null] } },
     { $set: { payoutStatus: "paid", payoutTransferReference: transferReference, payoutPaidAt: now, payoutNote: note } },
     { returnDocument: "after" }
   ).lean();
