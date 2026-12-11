@@ -448,27 +448,48 @@ exports.retryOrderRefund = asyncHandler(async (req, res) => {
     throw new HttpError(409, "Only a refund marked as needing attention with a Paystack refund ID can be retried.");
   }
 
-  const response = await retryRefund({
-    refundId: Number(refund.paystackRefundId),
-    currency: "GHS",
-    accountNumber,
-    bankId,
-  });
-  const providerStatus = String(response?.status || "processing").toLowerCase().replace(/-/g, "_");
-  const state = ["pending", "processing", "needs_attention", "processed", "failed"].includes(providerStatus)
-    ? providerStatus
-    : "processing";
-  await exports.applyRefundEvent(refund.reference, state, response);
-  await logAudit(req, {
-    action: "refund_retry_submitted", targetType: "order", targetId: id,
-    targetLabel: `Order ${order.orderNumber}`,
-    reason: "Customer bank details supplied for Paystack refund retry",
-    meta: { refundReference, paystackRefundId: refund.paystackRefundId, providerStatus: state },
-  });
-  const fresh = await ShopOrder.findById(id).select("payment refunds").lean();
-  res.status(202).json({
-    ok: true,
-    refund: fresh.refunds.find((item) => item.reference === refundReference),
-    refundStatus: fresh.payment.refundStatus,
-  });
+  // Atomically claim the retry so two admins cannot submit the same Paystack
+  // refund twice from separate dashboard sessions.
+  const claimed = await ShopOrder.findOneAndUpdate(
+    {
+      _id: id,
+      refunds: { $elemMatch: { reference: refundReference, status: "needs_attention", paystackRefundId: refund.paystackRefundId } },
+    },
+    { $set: { "refunds.$.status": "processing", "refunds.$.updatedAt": new Date(), "payment.refundStatus": "processing" } },
+    { new: true }
+  );
+  if (!claimed) throw new HttpError(409, "This refund retry is already being processed. Refresh before trying again.");
+
+  try {
+    const response = await retryRefund({
+      refundId: Number(refund.paystackRefundId),
+      currency: "GHS",
+      accountNumber,
+      bankId,
+    });
+    const providerStatus = String(response?.status || "processing").toLowerCase().replace(/-/g, "_");
+    const state = ["pending", "processing", "needs_attention", "processed", "failed"].includes(providerStatus)
+      ? providerStatus
+      : "processing";
+    await exports.applyRefundEvent(refundReference, state, response);
+    await logAudit(req, {
+      action: "refund_retry_submitted", targetType: "order", targetId: id,
+      targetLabel: `Order ${order.orderNumber}`,
+      reason: "Customer bank details supplied for Paystack refund retry",
+      meta: { refundReference, paystackRefundId: refund.paystackRefundId, providerStatus: state },
+    });
+    const fresh = await ShopOrder.findById(id).select("payment refunds").lean();
+    res.status(202).json({
+      ok: true,
+      refund: fresh.refunds.find((item) => item.reference === refundReference),
+      refundStatus: fresh.payment.refundStatus,
+    });
+  } catch (error) {
+    // Do not automatically repeat an ambiguous provider request.
+    await ShopOrder.updateOne(
+      { _id: id, "refunds.reference": refundReference, "refunds.status": "processing" },
+      { $set: { "refunds.$.status": "needs_attention", "refunds.$.updatedAt": new Date(), "payment.refundStatus": "needs_attention" } }
+    );
+    throw error;
+  }
 });
