@@ -317,6 +317,8 @@ exports.createOrder = asyncHandler(async (req, res) => {
       store: g.store,
       items: g.items,
       subtotal: money(g.items.reduce((t, i) => t + i.lineTotal, 0)),
+      platformFee: money(money(g.items.reduce((t, i) => t + i.lineTotal, 0)) * payment.commissionBps / 10000),
+      sellerAmount: money(money(g.items.reduce((t, i) => t + i.lineTotal, 0)) - money(money(g.items.reduce((t, i) => t + i.lineTotal, 0)) * payment.commissionBps / 10000)),
       status: "placed",
       timeline: [{ status: "placed", at: now, note: "", by: buyerId }],
     }));
