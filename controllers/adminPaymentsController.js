@@ -42,7 +42,14 @@ exports.listPaymentOversight = asyncHandler(async (req, res) => {
     ShopOrder.countDocuments({ "payment.status": "failed" }),
     ShopOrder.aggregate([
       { $match: { "payment.refundStatus": { $in: ["pending_review", "processing", "needs_attention", "partially_refunded"] } } },
-      { $group: { _id: null, amount: { $sum: "$grandTotal" }, count: { $sum: 1 } } },
+      { $unwind: "$refunds" },
+      { $match: { "refunds.status": { $in: ["pending", "processing", "needs_attention", "pending_review", "processed"] } } },
+      { $group: {
+        _id: null,
+        amount: { $sum: "$refunds.amount" },
+        orders: { $addToSet: "$_id" },
+      } },
+      { $project: { amount: 1, count: { $size: "$orders" } } },
     ]),
     SubOrder.aggregate([
       { $match: { payoutStatus: { $in: ["eligible", "held", "queued", "paid"] } } },
