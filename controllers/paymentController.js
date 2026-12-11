@@ -187,25 +187,38 @@ exports.paystackWebhook = asyncHandler(async (req, res) => {
     "refund.processed": "processed",
   };
   if (refundEvents[event?.event]) {
-    let refundReference = event.data?.refund_reference || event.data?.reference;
-    if (typeof refundReference !== "string" || !refundReference) {
-      // Paystack's initial refund.pending event can have a null refund_reference.
-      // Match the payment transaction reference and exact minor-unit amount.
-      const transactionReference = event.data?.transaction_reference;
-      const amountMinor = Number(event.data?.amount);
-      if (typeof transactionReference === "string" && Number.isSafeInteger(amountMinor) && amountMinor > 0) {
-        const order = await ShopOrder.findOne({ "payment.reference": transactionReference });
-        const candidates = order?.refunds?.filter((item) =>
-          ["pending", "processing", "needs_attention"].includes(item.status) &&
-          Math.round(Number(item.amount) * 100) === amountMinor
-        ) || [];
-        if (candidates.length === 1) refundReference = candidates[0].reference;
-      }
+    const transactionReference = event.data?.transaction_reference;
+    const amountMinor = Number(event.data?.amount);
+    let refundReference = null;
+
+    // Paystack's refund_reference is null on refund.pending and is not the
+    // LUMORA refund reference. Resolve by original transaction + exact amount.
+    if (typeof transactionReference === "string" && Number.isSafeInteger(amountMinor) && amountMinor > 0) {
+      const order = await ShopOrder.findOne({ "payment.reference": transactionReference });
+      const candidates = order?.refunds?.filter((item) =>
+        ["pending", "processing", "needs_attention"].includes(item.status) &&
+        Math.round(Number(item.amount) * 100) === amountMinor
+      ) || [];
+      if (candidates.length === 1) refundReference = candidates[0].reference;
     }
-    if (typeof refundReference === "string" && refundReference) {
-      const adminPayments = require("./adminPaymentsController");
-      await adminPayments.applyRefundEvent(refundReference, refundEvents[event.event], event.data);
+
+    // If transaction/amount matching is ambiguous, accept an exact stored
+    // Paystack refund ID only when the event supplies one.
+    if (!refundReference && event.data?.id != null) {
+      const matchingOrder = await ShopOrder.findOne({ "refunds.paystackRefundId": String(event.data.id) });
+      const matchingRefund = matchingOrder?.refunds?.find((item) =>
+        String(item.paystackRefundId) === String(event.data.id)
+      );
+      if (matchingRefund) refundReference = matchingRefund.reference;
     }
+
+    if (!refundReference) {
+      // Do not acknowledge an event we could not safely reconcile; Paystack
+      // retries non-200 webhook deliveries.
+      return res.sendStatus(500);
+    }
+    const adminPayments = require("./adminPaymentsController");
+    await adminPayments.applyRefundEvent(refundReference, refundEvents[event.event], event.data);
     return res.sendStatus(200);
   }
 
