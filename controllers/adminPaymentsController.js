@@ -1,7 +1,7 @@
 const ShopOrder = require("../models/shopOrder");
 const SubOrder = require("../models/subOrder");
 const crypto = require("crypto");
-const { createRefund, retryRefund, listRefundBanks, resolveBankAccount } = require("../services/paymentService");
+const { createRefund, retryRefund, listRefundBanks, resolveBankAccount, fetchRefundByReference, fetchRefundById } = require("../services/paymentService");
 const { asyncHandler, oneOf, parsePage, optionalQueryText, escapeRegex } = require("../utils/validate");
 
 const PAGE_SIZE = 25;
@@ -336,8 +336,32 @@ exports.initiateOrderRefund = asyncHandler(async (req, res) => {
       });
       throw new HttpError(400, error.message || "Paystack rejected the refund request.");
     }
-    // A timeout or server error can happen after Paystack accepted the request.
-    // Keep the amount reserved and never blindly submit a duplicate.
+    // Reconcile by the unique merchant reference before flagging an ambiguous
+    // timeout. This prevents a retry from creating a duplicate refund.
+    try {
+      const existing = await fetchRefundByReference(refund.reference);
+      if (existing) {
+        const state = String(existing.status || "processing").toLowerCase().replace(/-/g, "_");
+        const mapped = ["pending", "processing", "needs_attention", "processed", "failed"].includes(state) ? state : "processing";
+        await ShopOrder.updateOne(
+          { _id: id, "refunds.reference": refund.reference },
+          { $set: {
+            "refunds.$.paystackRefundId": String(existing.id || ""),
+            "refunds.$.status": mapped,
+            "refunds.$.updatedAt": new Date(),
+            "payment.refundStatus": mapped === "needs_attention" ? "needs_attention" : mapped === "failed" ? "failed" : "processing",
+          } }
+        );
+        if (mapped === "processed" || mapped === "failed") await exports.applyRefundEvent(refund.reference, mapped, existing);
+        const fresh = await ShopOrder.findById(id).select("payment refunds").lean();
+        return res.status(202).json({ ok: true, reconciled: true, refund: fresh.refunds.find((item) => item.reference === refund.reference), refundStatus: fresh.payment.refundStatus });
+      }
+    } catch (lookupError) {
+      console.error("Paystack refund reconciliation lookup failed:", lookupError.message);
+    }
+
+    // No reliable provider confirmation: keep the amount reserved and require
+    // manual reconciliation. Never blindly submit a duplicate.
     await ShopOrder.updateOne(
       { _id: id, "refunds.reference": refund.reference, "refunds.status": "pending" },
       { $set: { "refunds.$.status": "needs_attention", "refunds.$.updatedAt": new Date(), "payment.refundStatus": "needs_attention" } }
@@ -347,7 +371,7 @@ exports.initiateOrderRefund = asyncHandler(async (req, res) => {
       targetLabel: `Order ${order.orderNumber}`, reason,
       meta: { refundReference: refund.reference, amount, error: error.message },
     });
-    throw new HttpError(502, "Paystack's refund result could not be confirmed. The amount is reserved to prevent a duplicate refund. Check the refund record before taking further action.");
+    throw new HttpError(502, "Paystack's refund result could not be confirmed. The amount remains reserved; reconcile the Paystack refund before retrying.");
   }
 });
 
