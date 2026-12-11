@@ -95,6 +95,18 @@ async function createRefund({ transaction, amount, reference, customerNote = "",
   });
 }
 
+async function fetchRefundByReference(reference) {
+  if (!reference || typeof reference !== "string") return null;
+  const data = await requestPaystack(`/refund?reference=${encodeURIComponent(reference)}&perPage=10`);
+  if (!Array.isArray(data)) return null;
+  return data.find((refund) => refund.reference === reference) || null;
+}
+
+async function fetchRefundById(refundId) {
+  if (!Number.isSafeInteger(Number(refundId)) || Number(refundId) < 1) return null;
+  return requestPaystack(`/refund/${encodeURIComponent(refundId)}`);
+}
+
 async function listRefundBanks() {
   const data = await requestPaystack("/bank?country=ghana&currency=GHS&perPage=100");
   return (Array.isArray(data) ? data : []).filter((bank) => bank.active !== false && bank.is_deleted !== true)
@@ -138,4 +150,4 @@ function verifyWebhookSignature(rawBody, headers = {}) {
   return received.length === expected.length && crypto.timingSafeEqual(expected, received);
 }
 
-module.exports = { createReference, startPayment, verifyPayment, createRefund, retryRefund, listRefundBanks, resolveBankAccount, verifyWebhookSignature };
+module.exports = { createReference, startPayment, verifyPayment, createRefund, retryRefund, listRefundBanks, resolveBankAccount, fetchRefundByReference, fetchRefundById, verifyWebhookSignature };
