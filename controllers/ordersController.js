@@ -72,7 +72,7 @@ function parseInput(body) {
   // Paystack's hosted checkout collects the actual Mobile Money provider and number.
   // Do not collect these details here and silently ignore them.
 
-  return { key, address, phone, payment };
+  return { key, address, phone, payment: p };
 }
 
 // Attach each sub-order's newest dispute (if any) so the buyer sees its status
