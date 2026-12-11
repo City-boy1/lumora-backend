@@ -73,7 +73,7 @@ async function markPaid(reference, verified) {
         : "held";
 
     await SubOrder.updateOne(
-      { _id: sub._id, order: order._id },
+      { _id: sub._id, order: order._id, payoutStatus: { $nin: ["queued", "paid"] } },
       { $set: { sellerAmount, platformFee, payoutStatus } }
     );
   }
