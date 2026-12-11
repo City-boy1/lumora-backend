@@ -272,6 +272,7 @@ exports.initiateOrderRefund = asyncHandler(async (req, res) => {
       _id: id,
       "payment.status": "paid",
       "payment.refundStatus": { $in: ["none", "failed", "pending_review", "partially_refunded"] },
+      refunds: { $not: { $elemMatch: { status: { $in: ["pending", "processing", "needs_attention", "pending_review"] } } } },
       $expr: {
         $lte: [
           { $add: [
@@ -412,7 +413,7 @@ exports.applyRefundEvent = async (reference, status, providerData = {}) => {
       { _id: updated._id },
       { $set: { "payment.refundStatus": active ? "processing" : Number(updated.payment?.refundedAmount || 0) > 0 ? "partially_refunded" : "failed" } }
     );
-    if (remainingRefundable > 0 && !active) {
+    if (remainingRefundable > 0 && !active && Number(updated.payment?.refundedAmount || 0) <= 0) {
       await SubOrder.updateMany({ order: updated._id, payoutStatus: "held", status: "delivered", receivedAt: { $ne: null } }, { $set: { payoutStatus: "eligible" } });
     }
     const buyer = await User.findById(updated.buyer).select("_id").lean();
