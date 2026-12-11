@@ -87,6 +87,7 @@ async function createRefund({ transaction, amount, reference, customerNote = "",
     body: {
       transaction,
       amount,
+      reference,
       currency: "GHS",
       customer_note: customerNote.slice(0, 250),
       merchant_note: merchantNote.slice(0, 250),
@@ -95,7 +96,7 @@ async function createRefund({ transaction, amount, reference, customerNote = "",
 }
 
 async function listRefundBanks() {
-  const data = await requestPaystack("/bank?country=ghana&currency=GHS&type=ghipss&perPage=100");
+  const data = await requestPaystack("/bank?country=ghana&currency=GHS&perPage=100");
   return (Array.isArray(data) ? data : []).filter((bank) => bank.active !== false && bank.is_deleted !== true)
     .map((bank) => ({ name: bank.name, id: bank.id, code: bank.code }))
     .filter((bank) => bank.name && bank.id != null);
