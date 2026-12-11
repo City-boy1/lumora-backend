@@ -41,15 +41,26 @@ exports.listPaymentOversight = asyncHandler(async (req, res) => {
     ]),
     ShopOrder.countDocuments({ "payment.status": "failed" }),
     ShopOrder.aggregate([
-      { $match: { "payment.refundStatus": { $in: ["pending_review", "processing", "needs_attention", "partially_refunded"] } } },
-      { $unwind: "$refunds" },
-      { $match: { "refunds.status": { $in: ["pending", "processing", "needs_attention", "pending_review", "processed"] } } },
-      { $group: {
-        _id: null,
-        amount: { $sum: "$refunds.amount" },
-        orders: { $addToSet: "$_id" },
+      { $match: { "payment.refundStatus": { $in: ["pending_review", "processing", "needs_attention"] } } },
+      { $addFields: {
+        _reviewRefunds: {
+          $filter: {
+            input: { $ifNull: ["$refunds", []] },
+            as: "refund",
+            cond: { $in: ["$refund.status", ["pending", "processing", "needs_attention", "pending_review"]] },
+          },
+        },
       } },
-      { $project: { amount: 1, count: { $size: "$orders" } } },
+      { $addFields: {
+        _reviewAmount: {
+          $cond: [
+            { $gt: [{ $size: "$_reviewRefunds" }, 0] },
+            { $sum: "$_reviewRefunds.amount" },
+            { $cond: [{ $eq: ["$payment.refundStatus", "pending_review"] }, "$grandTotal", 0] },
+          ],
+        },
+      } },
+      { $group: { _id: null, amount: { $sum: "$_reviewAmount" }, count: { $sum: 1 } } },
     ]),
     SubOrder.aggregate([
       { $match: { payoutStatus: { $in: ["eligible", "held", "queued", "paid"] } } },
