@@ -524,7 +524,7 @@ exports.retryOrderRefund = asyncHandler(async (req, res) => {
       action: "refund_retry_submitted", targetType: "order", targetId: id,
       targetLabel: `Order ${order.orderNumber}`,
       reason: "Customer bank details supplied for Paystack refund retry",
-      meta: { refundReference, paystackRefundId: refund.paystackRefundId, providerStatus: state, bankName: selectedBank.name, accountName: resolved.accountName },
+      meta: { refundReference, paystackRefundId: refund.paystackRefundId, providerStatus: state, bankName: selectedBank.name },
     });
     const fresh = await ShopOrder.findById(id).select("payment refunds").lean();
     res.status(202).json({
