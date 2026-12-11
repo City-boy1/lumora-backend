@@ -44,7 +44,7 @@ const orderSchema = new Schema(
       initializationStatus: { type: String, enum: ["not_started", "initialized", "failed"], default: "not_started" },
       gatewayTransactionId: { type: String, default: "" },
       channel: { type: String, default: "" },
-      refundStatus: { type: String, enum: ["none", "pending_review", "processing", "needs_attention", "refunded", "failed"], default: "none" },
+      refundStatus: { type: String, enum: ["none", "pending_review", "processing", "needs_attention", "partially_refunded", "refunded", "failed"], default: "none" },
       refundReservedAmount: { type: Number, default: 0, min: 0 },
       refundedAmount: { type: Number, default: 0, min: 0 },
       paidAt: Date,
