@@ -103,7 +103,7 @@ async function listRefundBanks() {
 }
 
 async function resolveBankAccount({ accountNumber, bankCode }) {
-  if (!/^\\d{6,20}$/.test(String(accountNumber)) || !/^\\d{1,10}$/.test(String(bankCode))) {
+  if (!/^\d{6,20}$/.test(String(accountNumber)) || !/^\d{1,10}$/.test(String(bankCode))) {
     throw new Error("A valid account number and bank code are required.");
   }
   const data = await requestPaystack(`/bank/resolve?account_number=${encodeURIComponent(accountNumber)}&bank_code=${encodeURIComponent(bankCode)}`);
