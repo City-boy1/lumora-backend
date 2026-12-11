@@ -1,7 +1,7 @@
 const ShopOrder = require("../models/shopOrder");
 const SubOrder = require("../models/subOrder");
 const crypto = require("crypto");
-const { createRefund } = require("../services/paymentService");
+const { createRefund, retryRefund, listRefundBanks } = require("../services/paymentService");
 const { asyncHandler, oneOf, parsePage, optionalQueryText, escapeRegex } = require("../utils/validate");
 
 const PAGE_SIZE = 25;
@@ -422,3 +422,53 @@ exports.applyRefundEvent = async (reference, status, providerData = {}) => {
   }
   return order;
 };
+
+
+// GET /api/admin/refund-banks — active Ghana bank directory for Paystack refund retry.
+exports.listRefundBanks = asyncHandler(async (_req, res) => {
+  const banks = await listRefundBanks();
+  res.json({ banks });
+});
+
+// POST /api/admin/orders/:id/refunds/:refundReference/retry
+// Retry only a Paystack refund that requires customer bank details.
+exports.retryOrderRefund = asyncHandler(async (req, res) => {
+  const id = requireObjectId(req.params.id, "order id");
+  const refundReference = requireText(req.params.refundReference, { min: 8, max: 120, label: "Refund reference" });
+  const accountNumber = String(req.body?.accountNumber || "").replace(/\s/g, "");
+  const bankId = String(req.body?.bankId || "").trim();
+  if (!/^\d{6,20}$/.test(accountNumber)) throw new HttpError(400, "Enter a valid bank account number.");
+  if (!/^\d{1,10}$/.test(bankId)) throw new HttpError(400, "Choose a valid bank.");
+
+  const order = await ShopOrder.findById(id);
+  if (!order) throw new HttpError(404, "Order not found.");
+  const refund = order.refunds.find((item) => item.reference === refundReference);
+  if (!refund) throw new HttpError(404, "Refund record not found.");
+  if (refund.status !== "needs_attention" || !refund.paystackRefundId) {
+    throw new HttpError(409, "Only a refund marked as needing attention with a Paystack refund ID can be retried.");
+  }
+
+  const response = await retryRefund({
+    refundId: Number(refund.paystackRefundId),
+    currency: "GHS",
+    accountNumber,
+    bankId,
+  });
+  const providerStatus = String(response?.status || "processing").toLowerCase().replace(/-/g, "_");
+  const state = ["pending", "processing", "needs_attention", "processed", "failed"].includes(providerStatus)
+    ? providerStatus
+    : "processing";
+  await exports.applyRefundEvent(refund.reference, state, response);
+  await logAudit(req, {
+    action: "refund_retry_submitted", targetType: "order", targetId: id,
+    targetLabel: `Order ${order.orderNumber}`,
+    reason: "Customer bank details supplied for Paystack refund retry",
+    meta: { refundReference, paystackRefundId: refund.paystackRefundId, providerStatus: state },
+  });
+  const fresh = await ShopOrder.findById(id).select("payment refunds").lean();
+  res.status(202).json({
+    ok: true,
+    refund: fresh.refunds.find((item) => item.reference === refundReference),
+    refundStatus: fresh.payment.refundStatus,
+  });
+});
