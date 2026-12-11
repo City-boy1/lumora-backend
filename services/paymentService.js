@@ -103,7 +103,7 @@ async function verifyPayment(reference) {
 }
 
 function verifyWebhookSignature(rawBody, headers = {}) {
-  const signature = headers["x-paystack-signature"];
+  const signature = headers["paystack-signature"] || headers["x-paystack-signature"];
   const secret = process.env.PAYSTACK_SECRET_KEY;
   if (!Buffer.isBuffer(rawBody) || !signature || !secret || !/^[a-f0-9]{128}$/i.test(String(signature))) {
     return false;
