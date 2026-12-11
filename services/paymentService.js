@@ -87,11 +87,19 @@ async function createRefund({ transaction, amount, reference, customerNote = "",
     body: {
       transaction,
       amount,
-      reference,
       currency: "GHS",
       customer_note: customerNote.slice(0, 250),
       merchant_note: merchantNote.slice(0, 250),
     },
+  });
+}
+
+async function retryRefund({ refundId, currency, accountNumber, bankId }) {
+  if (!Number.isSafeInteger(Number(refundId)) || Number(refundId) < 1) throw new Error("A valid Paystack refund ID is required.");
+  if (!currency || !accountNumber || !bankId) throw new Error("Refund bank details are incomplete.");
+  return requestPaystack(`/refund/retry_with_customer_details/${encodeURIComponent(refundId)}`, {
+    method: "POST",
+    body: { refund_account_details: { currency, account_number: accountNumber, bank_id: String(bankId) } },
   });
 }
 
@@ -113,4 +121,4 @@ function verifyWebhookSignature(rawBody, headers = {}) {
   return received.length === expected.length && crypto.timingSafeEqual(expected, received);
 }
 
-module.exports = { createReference, startPayment, verifyPayment, createRefund, verifyWebhookSignature };
+module.exports = { createReference, startPayment, verifyPayment, createRefund, retryRefund, verifyWebhookSignature };
