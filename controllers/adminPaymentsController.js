@@ -1,10 +1,12 @@
 const ShopOrder = require("../models/shopOrder");
 const SubOrder = require("../models/subOrder");
+const crypto = require("crypto");
+const { createRefund } = require("../services/paymentService");
 const { asyncHandler, oneOf, parsePage, optionalQueryText, escapeRegex } = require("../utils/validate");
 
 const PAGE_SIZE = 25;
 const PAYMENT_STATUSES = ["pending", "paid", "failed", "cancelled", "refunded"];
-const REFUND_STATUSES = ["none", "pending_review", "processing", "refunded", "failed"];
+const REFUND_STATUSES = ["none", "pending_review", "processing", "needs_attention", "refunded", "failed"];
 
 // Read-only financial oversight. This endpoint never initiates refunds or transfers.
 exports.listPaymentOversight = asyncHandler(async (req, res) => {
@@ -22,7 +24,7 @@ exports.listPaymentOversight = asyncHandler(async (req, res) => {
 
   const [orders, total, paid, pending, failed, refundReview, payout] = await Promise.all([
     ShopOrder.find(filter)
-      .select("orderNumber buyer grandTotal itemsTotal deliveryFee payment createdAt updatedAt")
+      .select("orderNumber buyer grandTotal itemsTotal deliveryFee payment refunds createdAt updatedAt")
       .populate("buyer", "name email")
       .sort({ createdAt: -1, _id: -1 })
       .skip((page - 1) * PAGE_SIZE)
@@ -98,6 +100,10 @@ exports.listPaymentOversight = asyncHandler(async (req, res) => {
         refundStatus: order.payment?.refundStatus || "none",
         gatewayTransactionId: order.payment?.gatewayTransactionId || "",
         initializationStatus: order.payment?.initializationStatus || "not_started",
+        refundedAmount: Number(order.payment?.refundedAmount || 0),
+        refundReservedAmount: Number(order.payment?.refundReservedAmount || 0),
+        refundableAmount: Math.max(0, Math.round((Number(order.grandTotal || 0) - Number(order.payment?.refundedAmount || 0) - Number(order.payment?.refundReservedAmount || 0)) * 100) / 100),
+        refunds: (order.refunds || []).map((refund) => ({ reference: refund.reference, amount: refund.amount, status: refund.status, reason: refund.reason, adminNote: refund.adminNote, initiatedAt: refund.initiatedAt, processedAt: refund.processedAt })),
       },
       createdAt: order.createdAt,
     })),
@@ -225,3 +231,163 @@ exports.recordSellerPayoutPaid = asyncHandler(async (req, res) => {
   });
   res.json({ ok: true, payoutStatus: updated.payoutStatus, transferReference, paidAt: now });
 });
+
+
+// POST /api/admin/orders/:id/refunds — initiate a full or partial Paystack refund.
+exports.initiateOrderRefund = asyncHandler(async (req, res) => {
+  const id = requireObjectId(req.params.id, "order id");
+  const amount = Number(req.body?.amount);
+  const reason = requireText(req.body?.reason, { min: 3, max: 300, label: "Refund reason" });
+  const adminNote = req.body?.adminNote === undefined ? "" : requireText(req.body.adminNote, { min: 0, max: 500, label: "Admin note" });
+  if (!Number.isFinite(amount) || amount <= 0 || Math.round(amount * 100) !== amount * 100) {
+    throw new HttpError(400, "Enter a refund amount with no more than two decimal places.");
+  }
+  const amountMinor = Math.round(amount * 100);
+  const order = await ShopOrder.findById(id).lean();
+  if (!order) throw new HttpError(404, "Order not found.");
+  if (order.payment?.provider !== "paystack" || order.payment?.status !== "paid" || !order.payment?.reference) {
+    throw new HttpError(409, "Only a successfully paid Paystack order can be refunded.");
+  }
+  const subs = await SubOrder.find({ order: id }).select("payoutStatus sellerAmount status").lean();
+  if (subs.some((sub) => ["queued", "paid"].includes(sub.payoutStatus))) {
+    throw new HttpError(409, "A seller payout is already queued or recorded. Resolve the payout before refunding this order.");
+  }
+  if (subs.some((sub) => sub.payoutStatus === "paid")) {
+    throw new HttpError(409, "A seller payout has already been made. This refund needs manual finance review.");
+  }
+
+  const current = await ShopOrder.findOneAndUpdate(
+    {
+      _id: id,
+      "payment.status": "paid",
+      "payment.refundStatus": { $in: ["none", "failed", "pending_review"] },
+      $expr: {
+        $lte: [
+          { $add: [
+            { $ifNull: ["$payment.refundedAmount", 0] },
+            { $ifNull: ["$payment.refundReservedAmount", 0] },
+            amount,
+          ] },
+          "$grandTotal",
+        ],
+      },
+    },
+    {
+      $inc: { "payment.refundReservedAmount": amount },
+      $set: { "payment.refundStatus": "processing" },
+      $push: { refunds: {
+        reference: `LUM-REF-${String(id)}-${crypto.randomBytes(6).toString("hex")}`,
+        amount,
+        currency: "GHS",
+        status: "pending",
+        reason,
+        adminNote,
+        initiatedBy: req.user.id,
+        initiatedAt: new Date(),
+        updatedAt: new Date(),
+      } },
+    },
+    { new: true }
+  );
+  if (!current) throw new HttpError(409, "This order has no refundable balance, or another refund is already being processed.");
+
+  const refund = current.refunds[current.refunds.length - 1];
+  try {
+    const response = await createRefund({
+      transaction: String(order.payment.gatewayTransactionId || order.payment.reference),
+      amount: amountMinor,
+      reference: refund.reference,
+      customerNote: reason,
+      merchantNote: `LUMORA order ${order.orderNumber}: ${adminNote || reason}`,
+    });
+    const providerStatus = String(response?.status || "").toLowerCase();
+    const state = providerStatus === "processed" ? "processed" : "processing";
+    await ShopOrder.updateOne(
+      { _id: id, "refunds.reference": refund.reference, "refunds.status": "pending" },
+      { $set: {
+        "refunds.$.status": state,
+        "refunds.$.paystackRefundId": String(response?.id || ""),
+        "refunds.$.updatedAt": new Date(),
+        "payment.refundStatus": state === "processed" ? "processing" : "processing",
+      } }
+    );
+    if (state === "processed") await exports.applyRefundEvent(refund.reference, "processed", response);
+    await logAudit(req, {
+      action: "refund_initiated", targetType: "order", targetId: id,
+      targetLabel: `Order ${order.orderNumber}`, reason,
+      meta: { refundReference: refund.reference, amount, providerStatus: state },
+    });
+    const fresh = await ShopOrder.findById(id).select("payment refunds").lean();
+    return res.status(202).json({ ok: true, refund: fresh.refunds.find((item) => item.reference === refund.reference), refundStatus: fresh.payment.refundStatus });
+  } catch (error) {
+    // A network timeout can happen after Paystack accepted the request. Keep the
+    // reserved amount and mark it for reconciliation; never blindly submit twice.
+    await ShopOrder.updateOne(
+      { _id: id, "refunds.reference": refund.reference, "refunds.status": "pending" },
+      { $set: { "refunds.$.status": "needs_attention", "refunds.$.updatedAt": new Date(), "payment.refundStatus": "needs_attention" } }
+    );
+    await logAudit(req, {
+      action: "refund_needs_attention", targetType: "order", targetId: id,
+      targetLabel: `Order ${order.orderNumber}`, reason,
+      meta: { refundReference: refund.reference, amount, error: error.message },
+    });
+    throw new HttpError(502, "Paystack's refund result could not be confirmed. The amount is reserved to prevent a duplicate refund. Check the refund record before taking further action.");
+  }
+});
+
+// Idempotent provider event reconciliation. A refund is counted only once.
+exports.applyRefundEvent = async (reference, status, providerData = {}) => {
+  if (!["processed", "failed", "processing"].includes(status)) return null;
+  const order = await ShopOrder.findOne({ "refunds.reference": reference });
+  if (!order) return null;
+  const refund = order.refunds.find((item) => item.reference === reference);
+  if (!refund || refund.status === "processed" || refund.status === "failed") return order;
+
+  if (status === "processed") {
+    const updated = await ShopOrder.findOneAndUpdate(
+      { _id: order._id, refunds: { $elemMatch: { reference, status: { $nin: ["processed", "failed"] } } } },
+      {
+        $set: {
+          "refunds.$.status": "processed",
+          "refunds.$.paystackRefundId": String(providerData.id || refund.paystackRefundId || ""),
+          "refunds.$.processedAt": new Date(),
+          "refunds.$.updatedAt": new Date(),
+        },
+        $inc: { "payment.refundedAmount": refund.amount, "payment.refundReservedAmount": -refund.amount },
+      },
+      { new: true }
+    );
+    if (!updated) return ShopOrder.findById(order._id);
+    const remaining = Math.max(0, Number(updated.grandTotal) - Number(updated.payment?.refundedAmount || 0));
+    const allProcessed = updated.refunds.length > 0 && updated.refunds.every((item) => item.status === "processed" || item.status === "failed");
+    await ShopOrder.updateOne(
+      { _id: updated._id },
+      { $set: { "payment.refundStatus": remaining <= 0.005 ? "refunded" : allProcessed ? "failed" : "processing", ...(remaining <= 0.005 ? { "payment.status": "refunded" } : {}) } }
+    );
+    await SubOrder.updateMany({ order: updated._id, payoutStatus: { $nin: ["queued", "paid"] } }, { $set: { payoutStatus: "held" } });
+    return ShopOrder.findById(updated._id);
+  }
+
+  if (status === "failed") {
+    const updated = await ShopOrder.findOneAndUpdate(
+      { _id: order._id, refunds: { $elemMatch: { reference, status: { $nin: ["processed", "failed"] } } } },
+      {
+        $set: { "refunds.$.status": "failed", "refunds.$.updatedAt": new Date() },
+        $inc: { "payment.refundReservedAmount": -refund.amount },
+      },
+      { new: true }
+    );
+    if (!updated) return ShopOrder.findById(order._id);
+    const active = updated.refunds.some((item) => ["pending", "processing", "needs_attention", "pending_review"].includes(item.status));
+    const remainingRefundable = Number(updated.grandTotal) - Number(updated.payment?.refundedAmount || 0);
+    await ShopOrder.updateOne(
+      { _id: updated._id },
+      { $set: { "payment.refundStatus": active ? "processing" : Number(updated.payment?.refundedAmount || 0) > 0 ? "processing" : "failed" } }
+    );
+    if (remainingRefundable > 0 && !active) {
+      await SubOrder.updateMany({ order: updated._id, payoutStatus: "held" }, { $set: { payoutStatus: "eligible" } });
+    }
+    return ShopOrder.findById(updated._id);
+  }
+  return order;
+};
