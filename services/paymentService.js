@@ -94,6 +94,13 @@ async function createRefund({ transaction, amount, reference, customerNote = "",
   });
 }
 
+async function listRefundBanks() {
+  const data = await requestPaystack("/bank?country=ghana&currency=GHS&type=ghipss&perPage=100");
+  return (Array.isArray(data) ? data : []).filter((bank) => bank.active !== false && bank.is_deleted !== true)
+    .map((bank) => ({ name: bank.name, id: bank.id, code: bank.code }))
+    .filter((bank) => bank.name && bank.id != null);
+}
+
 async function retryRefund({ refundId, currency, accountNumber, bankId }) {
   if (!Number.isSafeInteger(Number(refundId)) || Number(refundId) < 1) throw new Error("A valid Paystack refund ID is required.");
   if (!currency || !accountNumber || !bankId) throw new Error("Refund bank details are incomplete.");
@@ -121,4 +128,4 @@ function verifyWebhookSignature(rawBody, headers = {}) {
   return received.length === expected.length && crypto.timingSafeEqual(expected, received);
 }
 
-module.exports = { createReference, startPayment, verifyPayment, createRefund, retryRefund, verifyWebhookSignature };
+module.exports = { createReference, startPayment, verifyPayment, createRefund, retryRefund, listRefundBanks, verifyWebhookSignature };
