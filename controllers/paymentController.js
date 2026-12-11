@@ -59,13 +59,22 @@ async function markPaid(reference, verified) {
   for (const sub of subs) {
     const platformFee = Math.round((Number(sub.subtotal) * safeBps / 10000) * 100) / 100;
     const sellerAmount = Math.max(0, Math.round((Number(sub.subtotal) - platformFee) * 100) / 100);
+
+    // Webhooks and buyer verification can run more than once. Recalculate the
+    // money snapshot, but NEVER roll an already queued or paid payout backwards.
+    // A refund review or cancelled seller order must remain held.
+    const payoutStatus = ["queued", "paid"].includes(sub.payoutStatus)
+      ? sub.payoutStatus
+      : sub.status !== "cancelled" &&
+        sub.status === "delivered" &&
+        sub.receivedAt &&
+        ["none", "failed"].includes(current.payment?.refundStatus || "none")
+        ? "eligible"
+        : "held";
+
     await SubOrder.updateOne(
       { _id: sub._id, order: order._id },
-      { $set: {
-        sellerAmount,
-        platformFee,
-        payoutStatus: sub.receivedAt && sub.status !== "cancelled" ? "eligible" : "held",
-      } }
+      { $set: { sellerAmount, platformFee, payoutStatus } }
     );
   }
   if (updated && subs.some((sub) => sub.status !== "cancelled")) {
