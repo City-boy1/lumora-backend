@@ -129,6 +129,8 @@ exports.listPaymentOversight = asyncHandler(async (req, res) => {
 // GET /api/admin/payouts — seller-by-seller settlement workspace.
 // Payouts are recorded manually after an external transfer; this endpoint never moves money.
 const Dispute = require("../models/dispute");
+const User = require("../models/user");
+const Notification = require("../models/notification");
 const { HttpError, requireObjectId, requireText } = require("../utils/validate");
 const { logAudit } = require("../utils/audit");
 
@@ -384,6 +386,16 @@ exports.applyRefundEvent = async (reference, status, providerData = {}) => {
       { $set: { "payment.refundStatus": remaining <= 0.005 ? "refunded" : hasActive ? "processing" : "partially_refunded", ...(remaining <= 0.005 ? { "payment.status": "refunded" } : {}) } }
     );
     await SubOrder.updateMany({ order: updated._id, payoutStatus: { $nin: ["queued", "paid"] } }, { $set: { payoutStatus: "held" } });
+    const buyer = await User.findById(updated.buyer).select("_id").lean();
+    if (buyer) {
+      try {
+        await Notification.create({
+          recipient: buyer._id, type: "general", title: "Refund processed",
+          message: `A refund of GHS ${refund.amount.toFixed(2)} for order ${updated.orderNumber} has been confirmed by Paystack.`,
+          link: `/dashboard/orders?order=${updated._id}`, isRead: false, relatedOrder: updated._id,
+        });
+      } catch (error) { console.error("refund notification failed:", error.message); }
+    }
     return ShopOrder.findById(updated._id);
   }
 
@@ -404,7 +416,17 @@ exports.applyRefundEvent = async (reference, status, providerData = {}) => {
       { $set: { "payment.refundStatus": active ? "processing" : Number(updated.payment?.refundedAmount || 0) > 0 ? "partially_refunded" : "failed" } }
     );
     if (remainingRefundable > 0 && !active) {
-      await SubOrder.updateMany({ order: updated._id, payoutStatus: "held" }, { $set: { payoutStatus: "eligible" } });
+      await SubOrder.updateMany({ order: updated._id, payoutStatus: "held", status: "delivered", receivedAt: { $ne: null } }, { $set: { payoutStatus: "eligible" } });
+    }
+    const buyer = await User.findById(updated.buyer).select("_id").lean();
+    if (buyer) {
+      try {
+        await Notification.create({
+          recipient: buyer._id, type: "general", title: "Refund update",
+          message: `Paystack could not complete the refund of GHS ${refund.amount.toFixed(2)} for order ${updated.orderNumber}. Please contact LUMORA support if you need help.`,
+          link: `/dashboard/orders?order=${updated._id}`, isRead: false, relatedOrder: updated._id,
+        });
+      } catch (error) { console.error("refund notification failed:", error.message); }
     }
     return ShopOrder.findById(updated._id);
   }
