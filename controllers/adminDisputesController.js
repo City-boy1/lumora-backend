@@ -115,6 +115,13 @@ exports.resolveDispute = asyncHandler(async (req, res) => {
   // This records a refund decision for operations review only. Never mark a
   // Paystack charge refunded until the provider confirms the actual refund.
   if (status === "resolved_refund") {
+    await logAudit(req, {
+      action: "refund_marked_for_review",
+      targetType: "order",
+      targetId: dispute.order,
+      targetLabel: `Order ${dispute.orderNumber}`,
+      reason: "Dispute decision requires a provider-confirmed refund review.",
+    });
     await ShopOrder.updateOne(
       { _id: dispute.order, "payment.status": "paid" },
       { $set: { "payment.refundStatus": "pending_review" } }
