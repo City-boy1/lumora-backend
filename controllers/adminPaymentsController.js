@@ -6,7 +6,7 @@ const { asyncHandler, oneOf, parsePage, optionalQueryText, escapeRegex } = requi
 
 const PAGE_SIZE = 25;
 const PAYMENT_STATUSES = ["pending", "paid", "failed", "cancelled", "refunded"];
-const REFUND_STATUSES = ["none", "pending_review", "processing", "needs_attention", "refunded", "failed"];
+const REFUND_STATUSES = ["none", "pending_review", "processing", "needs_attention", "partially_refunded", "refunded", "failed"];
 
 // Read-only financial oversight. This endpoint never initiates refunds or transfers.
 exports.listPaymentOversight = asyncHandler(async (req, res) => {
@@ -236,10 +236,12 @@ exports.recordSellerPayoutPaid = asyncHandler(async (req, res) => {
 // POST /api/admin/orders/:id/refunds — initiate a full or partial Paystack refund.
 exports.initiateOrderRefund = asyncHandler(async (req, res) => {
   const id = requireObjectId(req.params.id, "order id");
-  const amount = Number(req.body?.amount);
+  const rawAmount = String(req.body?.amount ?? "").trim();
+  if (!/^\\d+(?:\\.\\d{1,2})?$/.test(rawAmount)) throw new HttpError(400, "Enter a valid refund amount with no more than two decimal places.");
+  const amount = Number(rawAmount);
   const reason = requireText(req.body?.reason, { min: 3, max: 300, label: "Refund reason" });
   const adminNote = req.body?.adminNote === undefined ? "" : requireText(req.body.adminNote, { min: 1, max: 500, label: "Admin note" });
-  if (!Number.isFinite(amount) || amount <= 0 || Math.round(amount * 100) !== amount * 100) {
+  if (!Number.isFinite(amount) || amount <= 0) {
     throw new HttpError(400, "Enter a refund amount with no more than two decimal places.");
   }
   const amountMinor = Math.round(amount * 100);
@@ -260,7 +262,7 @@ exports.initiateOrderRefund = asyncHandler(async (req, res) => {
     {
       _id: id,
       "payment.status": "paid",
-      "payment.refundStatus": { $in: ["none", "failed", "pending_review"] },
+      "payment.refundStatus": { $in: ["none", "failed", "pending_review", "partially_refunded"] },
       $expr: {
         $lte: [
           { $add: [
@@ -340,11 +342,25 @@ exports.initiateOrderRefund = asyncHandler(async (req, res) => {
 
 // Idempotent provider event reconciliation. A refund is counted only once.
 exports.applyRefundEvent = async (reference, status, providerData = {}) => {
-  if (!["processed", "failed", "processing"].includes(status)) return null;
+  if (!["pending", "processing", "needs_attention", "failed", "processed"].includes(status)) return null;
   const order = await ShopOrder.findOne({ "refunds.reference": reference });
   if (!order) return null;
   const refund = order.refunds.find((item) => item.reference === reference);
   if (!refund || refund.status === "processed" || refund.status === "failed") return order;
+
+  if (status === "pending" || status === "processing" || status === "needs_attention") {
+    const localStatus = status === "needs_attention" ? "needs_attention" : status;
+    await ShopOrder.updateOne(
+      { _id: order._id, "refunds.reference": reference, "refunds.status": { $nin: ["processed", "failed"] } },
+      { $set: {
+        "refunds.$.status": localStatus,
+        "refunds.$.paystackRefundId": String(providerData.id || refund.paystackRefundId || ""),
+        "refunds.$.updatedAt": new Date(),
+        "payment.refundStatus": localStatus === "needs_attention" ? "needs_attention" : "processing",
+      } }
+    );
+    return ShopOrder.findById(order._id);
+  }
 
   if (status === "processed") {
     const updated = await ShopOrder.findOneAndUpdate(
@@ -362,10 +378,10 @@ exports.applyRefundEvent = async (reference, status, providerData = {}) => {
     );
     if (!updated) return ShopOrder.findById(order._id);
     const remaining = Math.max(0, Number(updated.grandTotal) - Number(updated.payment?.refundedAmount || 0));
-    const allProcessed = updated.refunds.length > 0 && updated.refunds.every((item) => item.status === "processed" || item.status === "failed");
+    const hasActive = updated.refunds.some((item) => ["pending", "processing", "needs_attention", "pending_review"].includes(item.status));
     await ShopOrder.updateOne(
       { _id: updated._id },
-      { $set: { "payment.refundStatus": remaining <= 0.005 ? "refunded" : allProcessed ? "failed" : "processing", ...(remaining <= 0.005 ? { "payment.status": "refunded" } : {}) } }
+      { $set: { "payment.refundStatus": remaining <= 0.005 ? "refunded" : hasActive ? "processing" : "partially_refunded", ...(remaining <= 0.005 ? { "payment.status": "refunded" } : {}) } }
     );
     await SubOrder.updateMany({ order: updated._id, payoutStatus: { $nin: ["queued", "paid"] } }, { $set: { payoutStatus: "held" } });
     return ShopOrder.findById(updated._id);
@@ -385,7 +401,7 @@ exports.applyRefundEvent = async (reference, status, providerData = {}) => {
     const remainingRefundable = Number(updated.grandTotal) - Number(updated.payment?.refundedAmount || 0);
     await ShopOrder.updateOne(
       { _id: updated._id },
-      { $set: { "payment.refundStatus": active ? "processing" : Number(updated.payment?.refundedAmount || 0) > 0 ? "processing" : "failed" } }
+      { $set: { "payment.refundStatus": active ? "processing" : Number(updated.payment?.refundedAmount || 0) > 0 ? "partially_refunded" : "failed" } }
     );
     if (remainingRefundable > 0 && !active) {
       await SubOrder.updateMany({ order: updated._id, payoutStatus: "held" }, { $set: { payoutStatus: "eligible" } });
