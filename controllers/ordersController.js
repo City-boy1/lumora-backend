@@ -551,9 +551,10 @@ exports.confirmReceived = asyncHandler(async (req, res) => {
   }
 
   const now = new Date();
+  const payoutCanBecomeEligible = ["none", "failed"].includes(order.payment?.refundStatus || "none");
   const updated = await SubOrder.findOneAndUpdate(
     { _id: sub._id, buyer: req.user.id, status: "delivered", receivedAt: null },
-    { $set: { receivedAt: now, payoutStatus: "eligible" } },
+    { $set: { receivedAt: now, payoutStatus: payoutCanBecomeEligible ? "eligible" : "held" } },
     { returnDocument: "after" }
   ).lean();
   if (!updated && !sub.receivedAt) throw new HttpError(409, "This order changed. Refresh and try again.");
