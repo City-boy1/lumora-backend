@@ -52,6 +52,29 @@ exports.listPaymentOversight = asyncHandler(async (req, res) => {
     ]),
   ]);
 
+  const subOrders = orders.length
+    ? await SubOrder.find({ order: { $in: orders.map((order) => order._id) } })
+        .select("order seller store subtotal sellerAmount platformFee payoutStatus status receivedAt")
+        .populate("seller", "name email")
+        .lean()
+    : [];
+  const subsByOrder = new Map();
+  for (const sub of subOrders) {
+    const key = String(sub.order);
+    if (!subsByOrder.has(key)) subsByOrder.set(key, []);
+    subsByOrder.get(key).push({
+      store: sub.store?.name || "Store",
+      seller: sub.seller?.name || "Seller",
+      sellerEmail: sub.seller?.email || "",
+      subtotal: sub.subtotal || 0,
+      platformFee: sub.platformFee || 0,
+      sellerAmount: sub.sellerAmount || 0,
+      payoutStatus: sub.payoutStatus || "not_ready",
+      orderStatus: sub.status || "placed",
+      receivedAt: sub.receivedAt || null,
+    });
+  }
+
   const payoutSummary = Object.fromEntries(
     payout.map((row) => [row._id, { count: row.count, amount: row.amount }])
   );
@@ -64,6 +87,7 @@ exports.listPaymentOversight = asyncHandler(async (req, res) => {
       grandTotal: order.grandTotal,
       itemsTotal: order.itemsTotal,
       deliveryFee: order.deliveryFee,
+      sellerBreakdown: subsByOrder.get(String(order._id)) || [],
       payment: {
         provider: order.payment?.provider || "",
         method: order.payment?.method || "",
