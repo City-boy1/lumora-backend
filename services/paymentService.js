@@ -79,6 +79,22 @@ async function startPayment({ reference, amount, email, callbackUrl, method = "c
   };
 }
 
+async function createRefund({ transaction, amount, reference, customerNote = "", merchantNote = "" }) {
+  if (!transaction || typeof transaction !== "string") throw new Error("A valid Paystack transaction reference is required.");
+  if (!Number.isSafeInteger(amount) || amount < 1) throw new Error("Refund amount must be a positive integer in pesewas.");
+  return requestPaystack("/refund", {
+    method: "POST",
+    body: {
+      transaction,
+      amount,
+      reference,
+      currency: "GHS",
+      customer_note: customerNote.slice(0, 250),
+      merchant_note: merchantNote.slice(0, 250),
+    },
+  });
+}
+
 async function verifyPayment(reference) {
   if (typeof reference !== "string" || reference.length < 10 || reference.length > 100) {
     throw new Error("Invalid payment reference.");
@@ -97,4 +113,4 @@ function verifyWebhookSignature(rawBody, headers = {}) {
   return received.length === expected.length && crypto.timingSafeEqual(expected, received);
 }
 
-module.exports = { createReference, startPayment, verifyPayment, verifyWebhookSignature };
+module.exports = { createReference, startPayment, verifyPayment, createRefund, verifyWebhookSignature };
