@@ -11,7 +11,7 @@ const RESOLUTIONS = ["resolved_refund", "resolved_no_action", "closed"];
 const PAGE_SIZE = 20;
 
 const OUTCOME_TEXT = {
-  resolved_refund: "was resolved with a refund",
+  resolved_refund: "was flagged for refund review",
   resolved_no_action: "was reviewed and no action was taken",
   closed: "was closed",
 };
@@ -112,9 +112,13 @@ exports.resolveDispute = asyncHandler(async (req, res) => {
     meta: { outcome: status },
   });
 
-  // Simulated refund (real refunds come with Paystack).
+  // This records a refund decision for operations review only. Never mark a
+  // Paystack charge refunded until the provider confirms the actual refund.
   if (status === "resolved_refund") {
-    await ShopOrder.updateOne({ _id: dispute.order }, { $set: { "payment.status": "refunded" } });
+    await ShopOrder.updateOne(
+      { _id: dispute.order, "payment.status": "paid" },
+      { $set: { "payment.refundStatus": "pending_review" } }
+    );
   }
 
   // Notify both sides. Account-critical, so no user switches. Never blocks the result.
