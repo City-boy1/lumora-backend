@@ -87,6 +87,7 @@ async function createRefund({ transaction, amount, reference, customerNote = "",
     body: {
       transaction,
       amount,
+      reference,
       currency: "GHS",
       customer_note: customerNote.slice(0, 250),
       merchant_note: merchantNote.slice(0, 250),
