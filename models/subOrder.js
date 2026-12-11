@@ -60,6 +60,9 @@ const subOrderSchema = new Schema(
       enum: ["not_ready", "eligible", "queued", "paid", "held"],
       default: "not_ready",
     },
+    payoutTransferReference: { type: String, default: "" },
+    payoutPaidAt: { type: Date, default: null },
+    payoutNote: { type: String, default: "" },
   },
   { timestamps: true }
 );
