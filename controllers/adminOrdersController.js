@@ -78,10 +78,20 @@ exports.adminCancelSubOrder = asyncHandler(async (req, res) => {
     );
   }
 
-  // Simulated refund: flag the whole order only when every sub-order is cancelled.
+  // Never label a payment refunded unless Paystack confirms an actual refund.
+  // A late successful charge is handled by the payment verifier and flagged for review.
+  const parent = await ShopOrder.findById(sub.order).select("payment.status").lean();
   const stillActive = await SubOrder.countDocuments({ order: sub.order, status: { $ne: "cancelled" } });
-  if (stillActive === 0) {
-    await ShopOrder.updateOne({ _id: sub.order }, { $set: { "payment.status": "refunded" } });
+  if (stillActive === 0 && parent?.payment?.status === "pending") {
+    await ShopOrder.updateOne(
+      { _id: sub.order, "payment.status": "pending" },
+      { $set: { "payment.status": "cancelled" } }
+    );
+  } else if (parent?.payment?.status === "paid") {
+    await ShopOrder.updateOne(
+      { _id: sub.order, "payment.status": "paid" },
+      { $set: { "payment.refundStatus": "pending_review" } }
+    );
   }
 
   // Notify both sides. Account-critical, so no user switches. Never blocks the result.
