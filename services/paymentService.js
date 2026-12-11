@@ -102,6 +102,15 @@ async function listRefundBanks() {
     .filter((bank) => bank.name && bank.id != null);
 }
 
+async function resolveBankAccount({ accountNumber, bankCode }) {
+  if (!/^\\d{6,20}$/.test(String(accountNumber)) || !/^\\d{1,10}$/.test(String(bankCode))) {
+    throw new Error("A valid account number and bank code are required.");
+  }
+  const data = await requestPaystack(`/bank/resolve?account_number=${encodeURIComponent(accountNumber)}&bank_code=${encodeURIComponent(bankCode)}`);
+  if (!data?.account_name || !data?.account_number) throw new Error("Paystack could not resolve this bank account.");
+  return { accountName: String(data.account_name), accountNumber: String(data.account_number) };
+}
+
 async function retryRefund({ refundId, currency, accountNumber, bankId }) {
   if (!Number.isSafeInteger(Number(refundId)) || Number(refundId) < 1) throw new Error("A valid Paystack refund ID is required.");
   if (!currency || !accountNumber || !bankId) throw new Error("Refund bank details are incomplete.");
@@ -129,4 +138,4 @@ function verifyWebhookSignature(rawBody, headers = {}) {
   return received.length === expected.length && crypto.timingSafeEqual(expected, received);
 }
 
-module.exports = { createReference, startPayment, verifyPayment, createRefund, retryRefund, listRefundBanks, verifyWebhookSignature };
+module.exports = { createReference, startPayment, verifyPayment, createRefund, retryRefund, listRefundBanks, resolveBankAccount, verifyWebhookSignature };
