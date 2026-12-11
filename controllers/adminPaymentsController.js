@@ -304,21 +304,11 @@ exports.initiateOrderRefund = asyncHandler(async (req, res) => {
       customerNote: reason,
       merchantNote: `LUMORA order ${order.orderNumber}: ${adminNote || reason}`,
     });
-    const providerStatus = String(response?.status || "").toLowerCase();
-    const state = providerStatus === "processed" ? "processed" : "processing";
-    if (state === "processed") {
-      await exports.applyRefundEvent(refund.reference, "processed", response);
-    } else {
-      await ShopOrder.updateOne(
-        { _id: id, "refunds.reference": refund.reference, "refunds.status": "pending" },
-        { $set: {
-          "refunds.$.status": "processing",
-          "refunds.$.paystackRefundId": String(response?.id || ""),
-          "refunds.$.updatedAt": new Date(),
-          "payment.refundStatus": "processing",
-        } }
-      );
-    }
+    const providerStatus = String(response?.status || "pending").toLowerCase().replace(/-/g, "_");
+    const state = ["pending", "processing", "needs_attention", "processed", "failed"].includes(providerStatus)
+      ? providerStatus
+      : "processing";
+    await exports.applyRefundEvent(refund.reference, state, response);
     await logAudit(req, {
       action: "refund_initiated", targetType: "order", targetId: id,
       targetLabel: `Order ${order.orderNumber}`, reason,
