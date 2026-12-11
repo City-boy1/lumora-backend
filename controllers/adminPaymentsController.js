@@ -118,3 +118,110 @@ exports.listPaymentOversight = asyncHandler(async (req, res) => {
     pages: Math.max(1, Math.ceil(total / PAGE_SIZE)),
   });
 });
+
+
+// GET /api/admin/payouts — seller-by-seller settlement workspace.
+// Payouts are recorded manually after an external transfer; this endpoint never moves money.
+const Dispute = require("../models/dispute");
+const { HttpError, requireObjectId, requireText } = require("../utils/validate");
+const { logAudit } = require("../utils/audit");
+
+exports.listSellerPayouts = asyncHandler(async (req, res) => {
+  const payoutStatus = oneOf(req.query.status, ["held", "eligible", "queued", "paid"], "payout status");
+  const page = parsePage(req.query.page);
+  const filter = { payoutStatus: { $in: payoutStatus ? [payoutStatus] : ["held", "eligible", "queued", "paid"] } };
+  const [rows, total] = await Promise.all([
+    SubOrder.find(filter).populate("seller", "name email").sort({ createdAt: -1, _id: -1 })
+      .skip((page - 1) * PAGE_SIZE).limit(PAGE_SIZE).lean(),
+    SubOrder.countDocuments(filter),
+  ]);
+  const orderIds = [...new Set(rows.map((row) => String(row.order)))];
+  const orders = await ShopOrder.find({ _id: { $in: orderIds } })
+    .select("orderNumber payment.status payment.refundStatus payment.reference createdAt")
+    .lean();
+  const orderById = new Map(orders.map((order) => [String(order._id), order]));
+  const disputeRows = rows.length ? await Dispute.find({ subOrder: { $in: rows.map((row) => row._id) }, status: "open" }).select("subOrder").lean() : [];
+  const disputed = new Set(disputeRows.map((row) => String(row.subOrder)));
+  res.json({
+    payouts: rows.map((row) => {
+      const order = orderById.get(String(row.order));
+      return {
+        _id: row._id,
+        orderNumber: order?.orderNumber || "",
+        seller: { _id: row.seller?._id, name: row.seller?.name || "Seller", email: row.seller?.email || "" },
+        store: row.store?.name || "Store",
+        subtotal: row.subtotal || 0,
+        platformFee: row.platformFee || 0,
+        sellerAmount: row.sellerAmount || 0,
+        payoutStatus: row.payoutStatus,
+        orderStatus: row.status,
+        receivedAt: row.receivedAt || null,
+        paymentStatus: order?.payment?.status || "unknown",
+        refundStatus: order?.payment?.refundStatus || "none",
+        hasOpenDispute: disputed.has(String(row._id)),
+        transferReference: row.payoutTransferReference || "",
+        paidAt: row.payoutPaidAt || null,
+        note: row.payoutNote || "",
+        createdAt: row.createdAt,
+      };
+    }),
+    total, page, pages: Math.max(1, Math.ceil(total / PAGE_SIZE)),
+  });
+});
+
+// PATCH /api/admin/sub-orders/:id/payout/queue
+exports.queueSellerPayout = asyncHandler(async (req, res) => {
+  const id = requireObjectId(req.params.id, "sub-order id");
+  const sub = await SubOrder.findById(id).lean();
+  if (!sub) throw new HttpError(404, "Seller order not found");
+  const order = await ShopOrder.findById(sub.order).select("orderNumber payment.status payment.refundStatus").lean();
+  if (!order) throw new HttpError(404, "Parent order not found");
+  if (sub.payoutStatus !== "eligible" || sub.status !== "delivered" || !sub.receivedAt ||
+      order.payment?.status !== "paid" || !["none", "failed"].includes(order.payment?.refundStatus) ||
+      await Dispute.exists({ subOrder: id, status: "open" })) {
+    throw new HttpError(409, "This seller payout is not eligible to be queued. Check delivery, payment, refund and dispute status.");
+  }
+  const updated = await SubOrder.findOneAndUpdate(
+    { _id: id, payoutStatus: "eligible", status: "delivered", receivedAt: { $ne: null } },
+    { $set: { payoutStatus: "queued" } },
+    { returnDocument: "after" }
+  ).lean();
+  if (!updated) throw new HttpError(409, "Payout status changed. Refresh and try again.");
+  await logAudit(req, {
+    action: "seller_payout_queued", targetType: "subOrder", targetId: id,
+    targetLabel: `Order ${order.orderNumber}`,
+    meta: { seller: String(sub.seller), subtotal: sub.subtotal, platformFee: sub.platformFee, sellerAmount: sub.sellerAmount },
+  });
+  res.json({ ok: true, payoutStatus: updated.payoutStatus });
+});
+
+// PATCH /api/admin/sub-orders/:id/payout/paid
+// Admin confirms an already-completed external transfer and records its reference.
+exports.recordSellerPayoutPaid = asyncHandler(async (req, res) => {
+  const id = requireObjectId(req.params.id, "sub-order id");
+  const transferReference = requireText(req.body?.transferReference, { min: 4, max: 120, label: "Transfer reference" });
+  const note = req.body?.note === undefined ? "" : requireText(req.body.note, { min: 0, max: 300, label: "Note" });
+  const sub = await SubOrder.findById(id).lean();
+  if (!sub) throw new HttpError(404, "Seller order not found");
+  if (sub.payoutStatus !== "queued") throw new HttpError(409, "Only a queued payout can be marked paid.");
+  const order = await ShopOrder.findById(sub.order).select("orderNumber payment.status payment.refundStatus").lean();
+  if (!order || order.payment?.status !== "paid" || !["none", "failed"].includes(order.payment?.refundStatus) ||
+      sub.status !== "delivered" || !sub.receivedAt ||
+      await Dispute.exists({ subOrder: id, status: "open" })) {
+    throw new HttpError(409, "This payout is blocked by payment, refund, delivery or dispute status.");
+  }
+  const now = new Date();
+  const updated = await SubOrder.findOneAndUpdate(
+    { _id: id, payoutStatus: "queued", payoutTransferReference: "" },
+    { $set: { payoutStatus: "paid", payoutTransferReference: transferReference, payoutPaidAt: now, payoutNote: note } },
+    { returnDocument: "after" }
+  ).lean();
+  if (!updated) throw new HttpError(409, "Payout changed or already recorded. Refresh and check its status.");
+  await logAudit(req, {
+    action: "seller_payout_paid", targetType: "subOrder", targetId: id,
+    targetLabel: `Order ${order.orderNumber}`,
+    reason: note,
+    meta: { seller: String(sub.seller), sellerAmount: sub.sellerAmount, transferReference, paidAt: now },
+  });
+  res.json({ ok: true, payoutStatus: updated.payoutStatus, transferReference, paidAt: now });
+});
