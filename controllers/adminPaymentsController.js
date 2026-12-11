@@ -177,7 +177,7 @@ exports.queueSellerPayout = asyncHandler(async (req, res) => {
   const order = await ShopOrder.findById(sub.order).select("orderNumber payment.status payment.refundStatus").lean();
   if (!order) throw new HttpError(404, "Parent order not found");
   if (sub.payoutStatus !== "eligible" || sub.status !== "delivered" || !sub.receivedAt ||
-      order.payment?.status !== "paid" || !["none", "failed"].includes(order.payment?.refundStatus) ||
+      order.payment?.status !== "paid" || order.payment?.refundStatus !== "none" ||
       await Dispute.exists({ subOrder: id, status: "open" })) {
     throw new HttpError(409, "This seller payout is not eligible to be queued. Check delivery, payment, refund and dispute status.");
   }
@@ -205,7 +205,7 @@ exports.recordSellerPayoutPaid = asyncHandler(async (req, res) => {
   if (!sub) throw new HttpError(404, "Seller order not found");
   if (sub.payoutStatus !== "queued") throw new HttpError(409, "Only a queued payout can be marked paid.");
   const order = await ShopOrder.findById(sub.order).select("orderNumber payment.status payment.refundStatus").lean();
-  if (!order || order.payment?.status !== "paid" || !["none", "failed"].includes(order.payment?.refundStatus) ||
+  if (!order || order.payment?.status !== "paid" || order.payment?.refundStatus !== "none" ||
       sub.status !== "delivered" || !sub.receivedAt ||
       await Dispute.exists({ subOrder: id, status: "open" })) {
     throw new HttpError(409, "This payout is blocked by payment, refund, delivery or dispute status.");
