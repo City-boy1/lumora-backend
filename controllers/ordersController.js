@@ -293,13 +293,7 @@ exports.createOrder = asyncHandler(async (req, res) => {
       method: input.payment.method,
       status: "pending",
       reference: createReference(orderId),
-      commissionBps: (() => {
-        const configured = process.env.PLATFORM_COMMISSION_BPS === undefined ? 1500 : Number(process.env.PLATFORM_COMMISSION_BPS);
-        if (!Number.isInteger(configured) || configured < 0 || configured > 5000) {
-          throw new HttpError(500, "Platform commission configuration is invalid.");
-        }
-        return configured;
-      })(),
+      commissionBps: 1500,
       authorizationUrl: "",
       accessCode: "",
       amount: grandTotal,
