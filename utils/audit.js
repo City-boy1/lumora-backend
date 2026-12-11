@@ -9,7 +9,7 @@ const AUDIT_AREAS = {
   products: ["product_approved", "product_rejected"],
   categories: ["category_created", "category_updated", "category_deleted"],
   accounts: ["deletion_approved", "deletion_declined"],
-  finance: ["refund_marked_for_review", "refund_initiated", "refund_needs_attention", "seller_payout_queued", "seller_payout_paid"],
+  finance: ["refund_marked_for_review", "refund_initiated", "refund_needs_attention", "refund_retry_submitted", "refund_request_rejected", "seller_payout_queued", "seller_payout_paid"],
 };
 
 // Records one admin action. Best effort: a failure is logged and never blocks the action itself.
