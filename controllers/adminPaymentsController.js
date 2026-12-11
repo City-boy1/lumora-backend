@@ -103,7 +103,7 @@ exports.listPaymentOversight = asyncHandler(async (req, res) => {
         refundedAmount: Number(order.payment?.refundedAmount || 0),
         refundReservedAmount: Number(order.payment?.refundReservedAmount || 0),
         refundableAmount: Math.max(0, Math.round((Number(order.grandTotal || 0) - Number(order.payment?.refundedAmount || 0) - Number(order.payment?.refundReservedAmount || 0)) * 100) / 100),
-        refunds: (order.refunds || []).map((refund) => ({ reference: refund.reference, amount: refund.amount, status: refund.status, reason: refund.reason, adminNote: refund.adminNote, initiatedAt: refund.initiatedAt, processedAt: refund.processedAt })),
+        refunds: (order.refunds || []).map((refund) => ({ reference: refund.reference, paystackRefundId: refund.paystackRefundId || "", amount: refund.amount, status: refund.status, reason: refund.reason, adminNote: refund.adminNote, initiatedAt: refund.initiatedAt, processedAt: refund.processedAt })),
       },
       createdAt: order.createdAt,
     })),
