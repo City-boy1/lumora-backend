@@ -325,8 +325,19 @@ exports.initiateOrderRefund = asyncHandler(async (req, res) => {
     const fresh = await ShopOrder.findById(id).select("payment refunds").lean();
     return res.status(202).json({ ok: true, refund: fresh.refunds.find((item) => item.reference === refund.reference), refundStatus: fresh.payment.refundStatus });
   } catch (error) {
-    // A network timeout can happen after Paystack accepted the request. Keep the
-    // reserved amount and mark it for reconciliation; never blindly submit twice.
+    // Definite 4xx rejection means Paystack did not accept the request: release
+    // the reserved amount. Network/5xx ambiguity stays reserved for reconciliation.
+    if (Number(error?.statusCode) >= 400 && Number(error?.statusCode) < 500) {
+      await exports.applyRefundEvent(refund.reference, "failed");
+      await logAudit(req, {
+        action: "refund_request_rejected", targetType: "order", targetId: id,
+        targetLabel: `Order ${order.orderNumber}`, reason,
+        meta: { refundReference: refund.reference, amount, statusCode: error.statusCode, error: error.message },
+      });
+      throw new HttpError(400, error.message || "Paystack rejected the refund request.");
+    }
+    // A timeout or server error can happen after Paystack accepted the request.
+    // Keep the amount reserved and never blindly submit a duplicate.
     await ShopOrder.updateOne(
       { _id: id, "refunds.reference": refund.reference, "refunds.status": "pending" },
       { $set: { "refunds.$.status": "needs_attention", "refunds.$.updatedAt": new Date(), "payment.refundStatus": "needs_attention" } }
