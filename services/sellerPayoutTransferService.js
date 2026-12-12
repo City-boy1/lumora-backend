@@ -9,6 +9,7 @@ const ENABLED = () => {
   if (process.env.PAYSTACK_AUTOMATED_PAYOUTS_ENABLED !== "true") return false;
   const key = process.env.PAYSTACK_SECRET_KEY || "";
   const mode = process.env.PAYSTACK_AUTOMATED_PAYOUTS_MODE;
+  if (process.env.PAYSTACK_BUSINESS_REGISTERED !== "true") return false;
   return (mode === "test" && key.startsWith("sk_test_")) || (mode === "live" && key.startsWith("sk_live_"));
 };
 
@@ -77,7 +78,8 @@ async function initiateEligibleSellerPayout(subOrderId) {
     if (configuredTest && responseDomain && responseDomain !== "test") throw new Error("Paystack transfer response was not from the test domain.");
     if (!configuredTest && responseDomain === "test") throw new Error("Paystack returned a test transfer while live mode was selected.");
     let next = ["success", "successful"].includes(status) ? "success"
-      : ["failed", "reversed"].includes(status) ? "failed" : "processing";
+      : ["failed", "reversed", "abandoned", "rejected", "blocked"].includes(status) ? "failed"
+      : ["otp", "received"].includes(status) ? "awaiting_approval" : "processing";
     if (next === "success") {
       const verified = await verifySellerTransfer(reference);
       const verifiedSuccess = ["success", "successful"].includes(String(verified?.status || "").toLowerCase());
@@ -104,6 +106,7 @@ async function initiateEligibleSellerPayout(subOrderId) {
     if (next === "success") await notifyFinance({ subOrderId: claim._id, stage: "payout_success" });
     else if (next === "test_success") await notifyFinance({ subOrderId: claim._id, stage: "payout_test_success" });
     else if (next === "failed") await notifyFinance({ subOrderId: claim._id, stage: "payout_failed", reason: result?.reason || "" });
+    else if (next === "awaiting_approval") await notifyFinance({ subOrderId: claim._id, stage: "payout_failed", reason: "Paystack requires transfer approval. Automated payout is paused until the approval is completed." });
     else await notifyFinance({ subOrderId: claim._id, stage: "payout_processing" });
     return { initiated: true, reference, status: next };
   } catch (error) {
@@ -125,7 +128,11 @@ async function initiateEligibleSellerPayout(subOrderId) {
 
 async function reconcileSellerPayout(subOrderId) {
   const sub = await SubOrder.findById(subOrderId).select("payoutTransferReference payoutTransferStatus payoutStatus").lean();
-  if (!sub?.payoutTransferReference || !["initiating", "processing", "needs_review"].includes(sub.payoutTransferStatus)) {
+  if (!sub?.payoutTransferReference) return { reconciled: false, reason: "No transfer reference exists." };
+  if (["success", "test_success", "failed"].includes(sub.payoutTransferStatus)) {
+    return { reconciled: true, status: sub.payoutTransferStatus };
+  }
+  if (!["initiating", "processing", "needs_review", "awaiting_approval"].includes(sub.payoutTransferStatus)) {
     return { reconciled: false, reason: "No uncertain or processing transfer exists." };
   }
   const transfer = await verifySellerTransfer(sub.payoutTransferReference);
@@ -151,7 +158,13 @@ async function reconcileSellerPayout(subOrderId) {
     if (sub.payoutTransferStatus !== (testMode ? "test_success" : "success")) await notifyFinance({ subOrderId, stage: testMode ? "payout_test_success" : "payout_success" });
     return { reconciled: true, status: "success" };
   }
-  if (["failed", "reversed"].includes(status)) {
+  if (["otp", "received"].includes(status)) {
+    await SubOrder.updateOne({ _id: subOrderId, payoutTransferReference: sub.payoutTransferReference }, {
+      $set: { payoutTransferStatus: "awaiting_approval", payoutTransferUpdatedAt: new Date(), payoutTransferFailureReason: "Paystack requires an additional approval before this transfer can proceed." },
+    });
+    return { reconciled: true, status: "awaiting_approval" };
+  }
+  if (["failed", "reversed", "abandoned", "rejected", "blocked"].includes(status)) {
     await SubOrder.updateOne({ _id: subOrderId, payoutTransferReference: sub.payoutTransferReference }, {
       $set: { payoutTransferStatus: "failed", payoutStatus: "eligible", payoutTransferUpdatedAt: new Date(), payoutTransferFailureReason: String(transfer?.reason || status).slice(0, 300) },
     });
@@ -167,8 +180,9 @@ async function reconcileSellerPayout(subOrderId) {
 
 
 async function reconcileSellerPayoutByReference(reference) {
-  const sub = await SubOrder.findOne({ payoutTransferReference: reference }).select("_id").lean();
+  const sub = await SubOrder.findOne({ payoutTransferReference: reference }).select("_id payoutTransferStatus").lean();
   if (!sub) return { reconciled: false, reason: "No LUMORA payout uses this transfer reference." };
+  if (["success", "test_success", "failed"].includes(sub.payoutTransferStatus)) return { reconciled: true, status: sub.payoutTransferStatus };
   return reconcileSellerPayout(sub._id);
 }
 
