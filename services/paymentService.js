@@ -134,7 +134,7 @@ async function retryRefund({ refundId, currency, accountNumber, bankId }) {
 
 
 async function listPayoutProviders({ method }) {
-  const type = method === "mobile_money" ? "mobile_money" : "";
+  const type = method === "mobile_money" ? "mobile_money" : "ghipss";
   const data = await requestPaystack(`/bank?currency=GHS${type ? `&type=${type}` : ""}&perPage=200`);
   return (Array.isArray(data) ? data : [])
     .filter((item) => item.active !== false && item.is_deleted !== true && !/bank of ghana/i.test(item.name || ""))
