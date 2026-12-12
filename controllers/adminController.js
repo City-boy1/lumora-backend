@@ -24,6 +24,26 @@ const slugify = (s) =>
 
 const cleanName = (raw) => (typeof raw === "string" ? raw.trim().replace(/\s+/g, " ") : "");
 
+const cleanImageUrl = (raw) => {
+  if (raw === undefined || raw === null || raw === "") return "";
+  if (typeof raw !== "string" || raw.trim().length > 2000) return null;
+  try {
+    const parsed = new URL(raw.trim());
+    return ["http:", "https:"].includes(parsed.protocol) ? parsed.toString() : null;
+  } catch { return null; }
+};
+
+const resolveCategoryImage = async (req, previous = "") => {
+  if (req.categoryImage) {
+    const { buffer, type, name } = req.categoryImage;
+    return saveFile({ folder: "categories", name, buffer, type });
+  }
+  const supplied = cleanImageUrl(req.body?.imageUrl);
+  if (supplied === null) throw Object.assign(new Error("Enter a valid public image URL beginning with https:// or http://."), { statusCode: 400 });
+  return supplied;
+};
+
+
 /* ---------- Product review ---------- */
 
 // GET /api/admin/products?status=pending|approved|rejected|all
@@ -174,9 +194,7 @@ const createCategory = async (req, res) => {
     if (!slug) {
       return res.status(400).json({ message: "Category name must contain letters or numbers" });
     }
-    const imageUrl = cleanImageUrl(req.body?.imageUrl);
-    if (imageUrl === null) return res.status(400).json({ message: "Enter a valid public image URL beginning with https:// or http:// (maximum 2,000 characters)." });
-
+    const imageUrl = await resolveCategoryImage(req);
     const category = await Category.create({ name, slug, imageUrl });
     await logAudit(req, {
       action: "category_created",
@@ -186,6 +204,7 @@ const createCategory = async (req, res) => {
     });
     return res.status(201).json({ message: "Category created", category });
   } catch (err) {
+    if (err.statusCode === 400) return res.status(400).json({ message: err.message });
     if (err.code === 11000) {
       return res.status(409).json({ message: "A category with that name already exists" });
     }
@@ -210,10 +229,9 @@ const updateCategory = async (req, res) => {
     if (!slug) {
       return res.status(400).json({ message: "Category name must contain letters or numbers" });
     }
-    const imageUrl = cleanImageUrl(req.body?.imageUrl);
-    if (imageUrl === null) return res.status(400).json({ message: "Enter a valid public image URL beginning with https:// or http:// (maximum 2,000 characters)." });
-
     const before = await Category.findById(req.params.id).select("name imageUrl").lean();
+    if (!before) return res.status(404).json({ message: "Category not found" });
+    const imageUrl = await resolveCategoryImage(req, before.imageUrl || "");
     const category = await Category.findByIdAndUpdate(
       req.params.id,
       { name, slug, imageUrl },
@@ -221,6 +239,8 @@ const updateCategory = async (req, res) => {
     );
 
     if (!category) return res.status(404).json({ message: "Category not found" });
+
+    if (before.imageUrl && before.imageUrl !== imageUrl && before.imageUrl.startsWith("/uploads/categories/")) await deleteFile(before.imageUrl);
 
     await logAudit(req, {
       action: "category_updated",
@@ -231,6 +251,7 @@ const updateCategory = async (req, res) => {
     });
     return res.status(200).json({ message: "Category updated", category });
   } catch (err) {
+    if (err.statusCode === 400) return res.status(400).json({ message: err.message });
     if (err.code === 11000) {
       return res.status(409).json({ message: "A category with that name already exists" });
     }
