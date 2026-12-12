@@ -19,11 +19,11 @@ exports.saveMyPayoutDestination = async (req, res) => {
   const method = clean(req.body?.method, 20);
   const providerName = clean(req.body?.providerName, 100);
   const accountName = clean(req.body?.accountName, 100);
-  const accountNumber = clean(req.body?.accountNumber, 30).replace(/[\\s-]/g, "");
+  const accountNumber = clean(req.body?.accountNumber, 30).replace(/[\s-]/g, "");
   if (!["bank", "mobile_money"].includes(method)) return res.status(400).json({ message: "Choose bank or Mobile Money." });
   if (providerName.length < 2 || accountName.length < 2) return res.status(400).json({ message: "Enter the provider and account holder name." });
-  if (method === "bank" && !/^\\d{6,20}$/.test(accountNumber)) return res.status(400).json({ message: "Enter a valid bank account number." });
-  if (method === "mobile_money" && !/^\\+?\\d{9,15}$/.test(accountNumber)) return res.status(400).json({ message: "Enter a valid Mobile Money number, including country code where needed." });
+  if (method === "bank" && !/^\d{6,20}$/.test(accountNumber)) return res.status(400).json({ message: "Enter a valid bank account number." });
+  if (method === "mobile_money" && !/^\+?\d{9,15}$/.test(accountNumber)) return res.status(400).json({ message: "Enter a valid Mobile Money number, including country code where needed." });
 
   try {
     const payload = {
