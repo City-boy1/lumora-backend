@@ -65,6 +65,8 @@ exports.confirmMyPayoutDestination = async (req, res) => {
       Date.now() - new Date(destination.pendingResolvedAt).getTime() > 10 * 60 * 1000) {
     return res.status(409).json({ message: "The bank verification has expired. Resolve the account again." });
   }
+  const claim = await SellerPayoutDestination.updateOne({ _id: destination._id, recipientRegistrationStatus: "not_started", pendingResolvedAt: destination.pendingResolvedAt, paystackRecipientCode: { $in: ["", null] } }, { $set: { recipientRegistrationStatus: "creating", recipientRegistrationStartedAt: new Date() } });
+  if (claim.modifiedCount !== 1) return res.status(409).json({ message: "Recipient registration is already in progress or needs review. Do not retry; contact LUMORA support if the status does not update." });
   try {
     const resolvedName = decrypt(destination.pendingResolvedNameEncrypted);
     const resolvedNumber = decrypt(destination.pendingResolvedNumberEncrypted);
@@ -74,7 +76,7 @@ exports.confirmMyPayoutDestination = async (req, res) => {
       metadata: { sellerId: String(req.user.id), destinationId: String(destination._id) },
     });
     await SellerPayoutDestination.updateOne({ _id: destination._id }, { $set: {
-      status: "verified", manualReviewStatus: "not_reviewed", paystackRecipientCode: recipient.recipientCode,
+      status: "verified", manualReviewStatus: "not_reviewed", paystackRecipientCode: recipient.recipientCode, recipientRegistrationStatus: "created",
       providerVerifiedAt: new Date(), verificationMethod: "paystack_bank_resolve",
       reviewedBy: null, reviewedAt: new Date(), reviewReason: "Seller confirmed Paystack-resolved bank account name before recipient creation.",
     }, $unset: { pendingResolvedNameEncrypted: 1, pendingResolvedNumberEncrypted: 1, pendingResolvedAt: 1 } });
@@ -87,7 +89,8 @@ exports.confirmMyPayoutDestination = async (req, res) => {
     const updated = await SellerPayoutDestination.findById(destination._id).lean();
     res.json({ message: "Paystack recipient registered. Automated payouts remain disabled.", destination: mask(updated) });
   } catch (error) {
-    res.status(error.statusCode || 502).json({ message: error.statusCode === 503 ? error.message : "Paystack could not register this recipient. Your payout remains unavailable." });
+    await SellerPayoutDestination.updateOne({ _id: destination._id, recipientRegistrationStatus: "creating" }, { $set: { recipientRegistrationStatus: "needs_review" } });
+    res.status(error.statusCode || 502).json({ message: "Paystack recipient registration has an uncertain result. It has been locked for review to prevent duplicate recipients. Contact LUMORA support before retrying." });
   }
 };
 
@@ -111,7 +114,7 @@ exports.saveMyPayoutDestination = async (req, res) => {
       method, providerName, accountNameEncrypted: encrypt(accountName),
       accountNumberEncrypted: encrypt(accountNumber),
       accountLast4: accountNumber.slice(-4),
-      status: "pending_verification", manualReviewStatus: "not_reviewed", verificationMethod: null, reviewedBy: null, reviewedAt: null, reviewReason: "", providerVerifiedAt: null, updatedBySellerAt: new Date(),
+      status: "pending_verification", recipientRegistrationStatus: "not_started", recipientRegistrationStartedAt: null, manualReviewStatus: "not_reviewed", verificationMethod: null, reviewedBy: null, reviewedAt: null, reviewReason: "", providerVerifiedAt: null, updatedBySellerAt: new Date(),
     };
     const destination = await SellerPayoutDestination.findOneAndUpdate(
       { seller: req.user.id },
