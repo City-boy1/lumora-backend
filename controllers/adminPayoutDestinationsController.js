@@ -13,7 +13,7 @@ exports.listPayoutDestinationsForReview = asyncHandler(async (req, res) => {
     SellerPayoutDestination.find(filter)
       .sort({ updatedBySellerAt: 1, _id: 1 })
       .skip((page - 1) * limit).limit(limit)
-      .select("seller method providerName accountLast4 status updatedBySellerAt reviewedAt reviewReason verificationMethod")
+      .select("seller method providerName accountLast4 status manualReviewStatus updatedBySellerAt reviewedAt reviewReason verificationMethod providerVerifiedAt")
       .populate({ path: "seller", select: "name email" }).lean(),
     SellerPayoutDestination.countDocuments(filter),
   ]);
@@ -25,6 +25,8 @@ exports.listPayoutDestinationsForReview = asyncHandler(async (req, res) => {
       providerName: row.providerName,
       accountLast4: row.accountLast4,
       status: row.status,
+      manualReviewStatus: row.manualReviewStatus || "not_reviewed",
+      providerVerifiedAt: row.providerVerifiedAt || null,
       submittedAt: row.updatedBySellerAt,
       reviewedAt: row.reviewedAt || null,
       reviewReason: row.reviewReason || "",
@@ -39,15 +41,16 @@ exports.reviewPayoutDestination = asyncHandler(async (req, res) => {
   const action = oneOf(req.body?.action, ["approve", "reject"], "review action");
   if (!action) throw new HttpError(400, "Choose approve or reject.");
   const reason = requireText(req.body?.reason, { min: 5, max: 500, label: "Review reason" });
-  const nextStatus = action === "approve" ? "verified" : "rejected";
+  const nextStatus = action === "reject" ? "rejected" : "pending_verification";
   const destination = await SellerPayoutDestination.findOneAndUpdate(
     { _id: new mongoose.Types.ObjectId(id), status: "pending_verification" },
     { $set: {
       status: nextStatus,
+      manualReviewStatus: action === "approve" ? "approved" : "rejected",
       reviewedBy: new mongoose.Types.ObjectId(req.user.id),
       reviewedAt: new Date(),
       reviewReason: reason,
-      verificationMethod: "manual_admin_review",
+      verificationMethod: destination?.verificationMethod || null,
     } },
     { new: true, runValidators: true }
   ).populate({ path: "seller", select: "name email" }).lean();
