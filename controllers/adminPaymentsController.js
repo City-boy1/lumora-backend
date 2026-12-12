@@ -217,7 +217,7 @@ exports.getPaymentDetail = asyncHandler(async (req, res) => {
         initializationStatus: order.payment?.initializationStatus || "not_started",
         refundStatus: order.payment?.refundStatus || "none", refundedAmount: Number(order.payment?.refundedAmount || 0),
         refundReservedAmount: Number(order.payment?.refundReservedAmount || 0),
-        refundableAmount: Math.max(0, Math.round((Number(order.grandTotal || 0) - Number(order.payment?.refundedAmount || 0) - Number(order.payment?.refundReservedAmount || 0)) * 100) / 100,
+        refundableAmount: Math.max(0, Math.round((Number(order.grandTotal || 0) - Number(order.payment?.refundedAmount || 0) - Number(order.payment?.refundReservedAmount || 0)) * 100) / 100),
         refunds: (order.refunds || []).map((refund) => ({
           reference: refund.reference, paystackRefundId: refund.paystackRefundId || "", amount: Number(refund.amount || 0),
           status: refund.status, reason: refund.reason || "", adminNote: refund.adminNote || "",
