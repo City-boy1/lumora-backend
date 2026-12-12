@@ -275,6 +275,18 @@ const createProduct = async (req, res) => {
     const userId = getUserId(req);
     if (!userId) return fail(req, res, 401, "Authentication required");
 
+    const payoutDestination = await require("../models/sellerPayoutDestination").findOne({ seller: userId })
+      .select("status manualReviewStatus ownershipMatchStatus recipientRegistrationStatus paystackRecipientCode")
+      .lean();
+    if (req.user?.role === "seller" && (!payoutDestination || payoutDestination.status !== "verified" ||
+        payoutDestination.manualReviewStatus !== "approved" || payoutDestination.ownershipMatchStatus !== "matched" ||
+        payoutDestination.recipientRegistrationStatus !== "created" || !payoutDestination.paystackRecipientCode)) {
+      return res.status(409).json({
+        code: "SELLER_PAYOUT_SETUP_REQUIRED",
+        message: "Set up and verify your payout account before publishing your first product. Your shop is saved; you can finish payout setup and return here.",
+      });
+    }
+
     if (!req.file) return fail(req, res, 400, "A product image is required");
 
     const { title, description, category } = req.body;
