@@ -63,7 +63,9 @@ async function notifyCancelled({ order, sub, buyerId }) {
         recipient: buyerId,
         type: "order_update",
         title: "Order cancelled",
-        message: `Your order from ${sub.store?.name || "the seller"} (${order.orderNumber}) was cancelled.`,
+        message: order.payment?.status === "paid"
+          ? `Your order from ${sub.store?.name || "the seller"} (${order.orderNumber}) was cancelled. A refund of GHS ${Number(sub.subtotal || 0).toFixed(2)} is awaiting review. Your other seller orders will continue normally. We will notify you when the refund is confirmed.`
+          : `Your order from ${sub.store?.name || "the seller"} (${order.orderNumber}) was cancelled.`,
         link: `/dashboard/orders?order=${order._id}`,
         relatedOrder: order._id,
       });
