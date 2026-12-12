@@ -1,14 +1,26 @@
 const crypto = require("crypto");
 
 function key() {
-  const raw = process.env.SELLER_PAYOUT_ENCRYPTION_KEY;
-  if (!raw || !/^[a-f0-9]{64}$/i.test(raw)) {
-    const error = new Error("Seller payout details are not configured for secure storage.");
+  const raw = String(process.env.SELLER_PAYOUT_ENCRYPTION_KEY || "").trim();
+  let decoded = null;
+
+  // Accept a 32-byte key as either 64 hexadecimal characters or Base64.
+  // Both formats produce the same AES-256 key length; no weak fallback is used.
+  if (/^[a-f0-9]{64}$/i.test(raw)) {
+    decoded = Buffer.from(raw, "hex");
+  } else if (/^[A-Za-z0-9+/_-]{43}=?$/.test(raw)) {
+    const base64 = raw.replace(/-/g, "+").replace(/_/g, "/");
+    decoded = Buffer.from(base64, "base64");
+  }
+
+  if (!decoded || decoded.length !== 32) {
+    const error = new Error("Seller payout details are not configured for secure storage. Check the backend encryption-key setting and redeploy.");
     error.statusCode = 503;
     throw error;
   }
-  return Buffer.from(raw, "hex");
+  return decoded;
 }
+
 function encrypt(value) {
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv("aes-256-gcm", key(), iv);
