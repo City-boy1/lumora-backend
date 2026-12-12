@@ -208,6 +208,10 @@ exports.getPayoutReadiness = asyncHandler(async (req, res) => {
   const requestedMode = process.env.PAYSTACK_AUTOMATED_PAYOUTS_MODE || "not_set";
   const enabled = process.env.PAYSTACK_AUTOMATED_PAYOUTS_ENABLED === "true";
   const businessRegistered = process.env.PAYSTACK_BUSINESS_REGISTERED === "true";
+  const payoutEncryptionKey = String(process.env.SELLER_PAYOUT_ENCRYPTION_KEY || "").trim();
+  const sellerPayoutEncryptionConfigured =
+    /^[a-f0-9]{64}$/i.test(payoutEncryptionKey) ||
+    /^[A-Za-z0-9+/_-]{43}=?$/.test(payoutEncryptionKey);
   const modeMatches = requestedMode === keyMode && ["test", "live"].includes(keyMode);
   const [destinations, eligible, processing, needsReview] = await Promise.all([
     SellerPayoutDestination.countDocuments({ status: "verified", manualReviewStatus: "approved", recipientRegistrationStatus: "created", paystackRecipientCode: { $type: "string", $ne: "" } }),
@@ -225,6 +229,7 @@ exports.getPayoutReadiness = asyncHandler(async (req, res) => {
     canAttemptTransfers: enabled && modeMatches && (keyMode === "test" || businessRegistered),
     emailConfigured: Boolean(process.env.BREVO_API_KEY && process.env.MAIL_FROM_EMAIL),
     webhookSecretConfigured: Boolean(process.env.PAYSTACK_SECRET_KEY),
+    sellerPayoutEncryptionConfigured,
     approvedRecipients: destinations,
     eligibleSellerOrders: eligible,
     transfersProcessing: processing,
