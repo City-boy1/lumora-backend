@@ -74,7 +74,7 @@ exports.confirmMyPayoutDestination = async (req, res) => {
       metadata: { sellerId: String(req.user.id), destinationId: String(destination._id) },
     });
     await SellerPayoutDestination.updateOne({ _id: destination._id }, { $set: {
-      status: "verified", paystackRecipientCode: recipient.recipientCode,
+      status: "verified", manualReviewStatus: "not_reviewed", paystackRecipientCode: recipient.recipientCode,
       providerVerifiedAt: new Date(), verificationMethod: "paystack_bank_resolve",
       reviewedBy: null, reviewedAt: new Date(), reviewReason: "Seller confirmed Paystack-resolved bank account name before recipient creation.",
     }, $unset: { pendingResolvedNameEncrypted: 1, pendingResolvedNumberEncrypted: 1, pendingResolvedAt: 1 } });
