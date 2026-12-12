@@ -179,6 +179,15 @@ exports.paystackWebhook = asyncHandler(async (req, res) => {
     return res.sendStatus(400);
   }
 
+  if (["transfer.success", "transfer.failed", "transfer.reversed"].includes(event?.event)) {
+    const reference = event.data?.reference;
+    if (typeof reference !== "string" || !/^lumora-[a-z0-9_-]{16,45}$/.test(reference)) return res.sendStatus(200);
+    const { reconcileSellerPayoutByReference } = require("../services/sellerPayoutTransferService");
+    const result = await reconcileSellerPayoutByReference(reference);
+    if (!result.reconciled) return res.sendStatus(500);
+    return res.sendStatus(200);
+  }
+
   const refundEvents = {
     "refund.pending": "pending",
     "refund.processing": "processing",
