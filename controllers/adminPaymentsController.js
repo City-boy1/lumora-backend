@@ -509,7 +509,6 @@ exports.returnSellerPayoutToEligible = asyncHandler(async (req, res) => {
     .select("orderNumber payment.status payment.refundStatus")
     .lean();
   if (!order || order.payment?.status !== "paid" ||
-      !["none", "failed", "partially_refunded"].includes(order.payment?.refundStatus) ||
       sub.status !== "delivered" || !sub.receivedAt ||
       await Dispute.exists({ subOrder: id, status: "open" })) {
     throw new HttpError(409, "This payout is no longer eligible. Review its payment, delivery, refund and dispute status.");
