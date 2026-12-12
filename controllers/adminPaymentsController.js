@@ -29,16 +29,19 @@ function buildRefundAllocation({ order, subs, amount }) {
   const remainingProductCents = Math.max(0, Math.round(Number(order.itemsTotal || 0) * 100) - alreadyProductRefunded);
   const productCents = Math.min(cents, remainingProductCents);
   const deliveryCents = cents - productCents;
-  const weights = subs.map((sub) => ({ weightCents: Math.max(0, Math.round(Number(sub.subtotal || 0) * 100)) }));
+  const weights = subs.map((sub) => ({
+    weightCents: Math.max(0, Math.round((Number(sub.subtotal || 0) - Number(sub.refundedSubtotal || 0)) * 100)),
+  }));
   const sellerProductCents = allocateCents(productCents, weights);
   const allocations = subs.map((sub, index) => {
     const allocationCents = sellerProductCents[index];
-    const subtotalCents = Math.max(0, Math.round(Number(sub.subtotal || 0) * 100));
-    const sellerBaseCents = Math.max(0, Math.round(Number(sub.sellerAmount || 0) * 100));
-    const sellerRefundCents = subtotalCents
-      ? Math.min(allocationCents, Math.round(allocationCents * sellerBaseCents / subtotalCents))
+    const remainingSubtotalCents = Math.max(0, Math.round((Number(sub.subtotal || 0) - Number(sub.refundedSubtotal || 0)) * 100));
+    const remainingSellerCents = Math.max(0, Math.round((Number(sub.sellerAmount || 0) - Number(sub.refundedSellerAmount || 0)) * 100));
+    const remainingFeeCents = Math.max(0, Math.round((Number(sub.platformFee || 0) - Number(sub.refundedPlatformFee || 0)) * 100));
+    const sellerRefundCents = remainingSubtotalCents
+      ? Math.min(remainingSellerCents, Math.round(allocationCents * remainingSellerCents / remainingSubtotalCents))
       : 0;
-    const feeRefundCents = allocationCents - sellerRefundCents;
+    const feeRefundCents = Math.min(remainingFeeCents, allocationCents - sellerRefundCents);
     return {
       subOrder: sub._id,
       seller: sub.seller,
@@ -316,7 +319,7 @@ exports.initiateOrderRefund = asyncHandler(async (req, res) => {
   if (order.payment?.provider !== "paystack" || order.payment?.status !== "paid" || !order.payment?.reference) {
     throw new HttpError(409, "Only a successfully paid Paystack order can be refunded.");
   }
-  const subs = await SubOrder.find({ order: id }).select("seller store subtotal sellerAmount platformFee payoutStatus status").lean();
+  const subs = await SubOrder.find({ order: id }).select("seller store subtotal sellerAmount platformFee refundedSubtotal refundedSellerAmount refundedPlatformFee payoutStatus status").lean();
   if (subs.some((sub) => ["queued", "paid"].includes(sub.payoutStatus))) {
     throw new HttpError(409, "A seller payout is already queued or recorded. Resolve the payout before refunding this order.");
   }
