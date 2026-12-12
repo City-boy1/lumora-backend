@@ -192,6 +192,62 @@ exports.listPaymentOversight = asyncHandler(async (req, res) => {
 });
 
 
+// GET /api/admin/payments/:id — complete, read-only transaction detail.
+exports.getPaymentDetail = asyncHandler(async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) throw new HttpError(404, "Transaction not found");
+  const order = await ShopOrder.findById(req.params.id)
+    .select("orderNumber buyer address phone itemsTotal deliveryFee grandTotal payment refunds createdAt updatedAt")
+    .populate("buyer", "name email phone")
+    .lean();
+  if (!order) throw new HttpError(404, "Transaction not found");
+  const subs = await SubOrder.find({ order: order._id })
+    .select("seller store items subtotal platformFee sellerAmount refundedSubtotal refundedSellerAmount refundedPlatformFee status timeline receivedAt deliveredAt payoutStatus payoutTransferReference payoutTransferStatus payoutPaidAt")
+    .populate("seller", "name email")
+    .lean();
+  res.json({
+    transaction: {
+      _id: order._id, orderNumber: order.orderNumber,
+      buyer: order.buyer ? { name: order.buyer.name || "", email: order.buyer.email || "", phone: order.buyer.phone || "" } : null,
+      address: order.address || null, phone: order.phone || "",
+      itemsTotal: Number(order.itemsTotal || 0), deliveryFee: Number(order.deliveryFee || 0), grandTotal: Number(order.grandTotal || 0),
+      payment: {
+        provider: order.payment?.provider || "", method: order.payment?.method || "", status: order.payment?.status || "unknown",
+        reference: order.payment?.reference || "", gatewayTransactionId: order.payment?.gatewayTransactionId || "",
+        channel: order.payment?.channel || "", paidAt: order.payment?.paidAt || null,
+        initializationStatus: order.payment?.initializationStatus || "not_started",
+        refundStatus: order.payment?.refundStatus || "none", refundedAmount: Number(order.payment?.refundedAmount || 0),
+        refundReservedAmount: Number(order.payment?.refundReservedAmount || 0),
+        refundableAmount: Math.max(0, Math.round((Number(order.grandTotal || 0) - Number(order.payment?.refundedAmount || 0) - Number(order.payment?.refundReservedAmount || 0)) * 100) / 100,
+        refunds: (order.refunds || []).map((refund) => ({
+          reference: refund.reference, paystackRefundId: refund.paystackRefundId || "", amount: Number(refund.amount || 0),
+          status: refund.status, reason: refund.reason || "", adminNote: refund.adminNote || "",
+          initiatedAt: refund.initiatedAt || null, processedAt: refund.processedAt || null,
+          deliveryAmount: Number(refund.deliveryAmount || 0),
+          sellerAllocations: (refund.sellerAllocations || []).map((a) => ({
+            storeName: a.storeName || "", amount: Number(a.amount || 0),
+            sellerAmount: Number(a.sellerAmount || 0), platformFee: Number(a.platformFee || 0),
+          })),
+        })),
+      },
+      sellers: subs.map((sub) => ({
+        id: sub._id, seller: { name: sub.seller?.name || "Seller", email: sub.seller?.email || "" },
+        store: sub.store?.name || "Store", items: (sub.items || []).map((item) => ({
+          title: item.title || "Item", quantity: Number(item.quantity || 0), unitPrice: Number(item.unitPrice || 0), lineTotal: Number(item.lineTotal || 0),
+        })),
+        subtotal: Number(sub.subtotal || 0), platformFee: Number(sub.platformFee || 0),
+        sellerAmount: Math.max(0, Number(sub.sellerAmount || 0) - Number(sub.refundedSellerAmount || 0)),
+        refundedSellerAmount: Number(sub.refundedSellerAmount || 0), orderStatus: sub.status,
+        timeline: (sub.timeline || []).map((entry) => ({ status: entry.status, at: entry.at, note: entry.note || "" })),
+        receivedAt: sub.receivedAt || null, deliveredAt: sub.deliveredAt || null,
+        payoutStatus: sub.payoutStatus, payoutTransferReference: sub.payoutTransferReference || "",
+        payoutTransferStatus: sub.payoutTransferStatus, payoutPaidAt: sub.payoutPaidAt || null,
+      })),
+      createdAt: order.createdAt, updatedAt: order.updatedAt,
+    },
+  });
+});
+
+
 // GET /api/admin/payouts — seller-by-seller settlement workspace.
 // Payouts are recorded manually after an external transfer; this endpoint never moves money.
 const Dispute = require("../models/dispute");
