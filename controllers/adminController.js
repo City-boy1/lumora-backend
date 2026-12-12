@@ -3,6 +3,7 @@ const Product = require("../models/product");
 const Category = require("../models/category");
 const { logAudit } = require("../utils/audit");
 const { notifyProductDecision } = require("../utils/productNotify");
+const { saveFile, deleteFile } = require("../services/storage");
 
 const VALID_STATUSES = ["pending", "approved", "rejected"];
 const isValidObjectId = (id) => mongoose.Types.ObjectId.isValid(id);
