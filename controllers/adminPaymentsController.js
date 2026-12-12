@@ -1,3 +1,4 @@
+const mongoose = require("mongoose");
 const ShopOrder = require("../models/shopOrder");
 const SubOrder = require("../models/subOrder");
 const crypto = require("crypto");
@@ -507,41 +508,64 @@ exports.applyRefundEvent = async (reference, status, providerData = {}) => {
   }
 
   if (status === "processed") {
-    const updated = await ShopOrder.findOneAndUpdate(
-      { _id: order._id, refunds: { $elemMatch: { reference, status: { $nin: ["processed", "failed"] } } } },
-      {
-        $set: {
-          "refunds.$.status": "processed",
-          "refunds.$.paystackRefundId": String(providerData.id || refund.paystackRefundId || ""),
-          "refunds.$.processedAt": new Date(),
-          "refunds.$.updatedAt": new Date(),
-        },
-        $inc: { "payment.refundedAmount": refund.amount, "payment.refundReservedAmount": -refund.amount },
-      },
-      { new: true }
-    );
-    if (!updated) return ShopOrder.findById(order._id);
-    const remaining = Math.max(0, Number(updated.grandTotal) - Number(updated.payment?.refundedAmount || 0));
-    const hasActive = updated.refunds.some((item) => ["pending", "processing", "needs_attention", "pending_review"].includes(item.status));
-    await ShopOrder.updateOne(
-      { _id: updated._id },
-      { $set: { "payment.refundStatus": remaining <= 0.005 ? "refunded" : hasActive ? "processing" : "partially_refunded", ...(remaining <= 0.005 ? { "payment.status": "refunded" } : {}) } }
-    );
-    // Apply the persisted seller allocation exactly once, after Paystack confirms
-    // the refund. The refund's terminal-state claim above is the idempotency gate.
-    for (const allocation of refund.sellerAllocations || []) {
-      await SubOrder.updateOne(
-        { _id: allocation.subOrder, order: updated._id },
-        {
-          $inc: {
-            refundedSubtotal: allocation.amount,
-            refundedSellerAmount: allocation.sellerAmount,
-            refundedPlatformFee: allocation.platformFee,
+    const session = await mongoose.startSession();
+    let updated = null;
+    try {
+      await session.withTransaction(async () => {
+        // Claim the terminal transition and update all seller allocations in the
+        // same transaction. A crash cannot leave the refund marked processed
+        // while only some seller balances have been reduced.
+        updated = await ShopOrder.findOneAndUpdate(
+          { _id: order._id, refunds: { $elemMatch: { reference, status: { $nin: ["processed", "failed"] } } } },
+          {
+            $set: {
+              "refunds.$.status": "processed",
+              "refunds.$.paystackRefundId": String(providerData.id || refund.paystackRefundId || ""),
+              "refunds.$.processedAt": new Date(),
+              "refunds.$.updatedAt": new Date(),
+            },
+            $inc: { "payment.refundedAmount": refund.amount, "payment.refundReservedAmount": -refund.amount },
           },
-          $set: { payoutStatus: "held" },
+          { new: true, session }
+        );
+        if (!updated) return;
+
+        for (const allocation of refund.sellerAllocations || []) {
+          const applied = await SubOrder.updateOne(
+            { _id: allocation.subOrder, order: updated._id },
+            {
+              $inc: {
+                refundedSubtotal: allocation.amount,
+                refundedSellerAmount: allocation.sellerAmount,
+                refundedPlatformFee: allocation.platformFee,
+              },
+              $set: { payoutStatus: "held" },
+            },
+            { session }
+          );
+          if (applied.matchedCount !== 1) {
+            throw new Error("A seller refund allocation references a missing seller order; refund accounting transaction rolled back.");
+          }
         }
-      );
+
+        const remaining = Math.max(0, Number(updated.grandTotal) - Number(updated.payment?.refundedAmount || 0));
+        const hasActive = updated.refunds.some((item) =>
+          item.reference !== reference && ["pending", "processing", "needs_attention", "pending_review"].includes(item.status)
+        );
+        await ShopOrder.updateOne(
+          { _id: updated._id },
+          { $set: {
+            "payment.refundStatus": remaining <= 0.005 ? "refunded" : hasActive ? "processing" : "partially_refunded",
+            ...(remaining <= 0.005 ? { "payment.status": "refunded" } : {}),
+          } },
+          { session }
+        );
+      });
+    } finally {
+      await session.endSession();
     }
+    if (!updated) return ShopOrder.findById(order._id);
+
     await refreshRefundBlockedPayouts(updated._id);
     const buyer = await User.findById(updated.buyer).select("_id").lean();
     if (buyer) {
@@ -552,6 +576,20 @@ exports.applyRefundEvent = async (reference, status, providerData = {}) => {
           link: `/dashboard/orders?order=${updated._id}`, isRead: false, relatedOrder: updated._id,
         });
       } catch (error) { console.error("refund notification failed:", error.message); }
+    }
+    for (const allocation of refund.sellerAllocations || []) {
+      if (!allocation.seller || Number(allocation.sellerAmount || 0) <= 0) continue;
+      try {
+        await Notification.create({
+          recipient: allocation.seller,
+          type: "general",
+          title: "Order refund affected your earnings",
+          message: `A confirmed refund for order ${updated.orderNumber} reduced your seller allocation by GHS ${Number(allocation.sellerAmount).toFixed(2)}. Your updated net allocation is shown in your sales details.`,
+          link: `/dashboard/sales?sub=${allocation.subOrder}`,
+          isRead: false,
+          relatedOrder: updated._id,
+        });
+      } catch (error) { console.error("seller refund notification failed:", error.message); }
     }
     return ShopOrder.findById(updated._id);
   }
