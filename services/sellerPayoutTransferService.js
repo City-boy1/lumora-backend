@@ -72,11 +72,18 @@ async function initiateEligibleSellerPayout(subOrderId) {
       reason: `LUMORA seller settlement ${String(snapshot.sub._id)}`,
     });
     const status = String(result?.status || "").toLowerCase();
+    const responseDomain = String(result?.domain || "").toLowerCase();
+    const configuredTest = process.env.PAYSTACK_AUTOMATED_PAYOUTS_MODE === "test";
+    if (configuredTest && responseDomain && responseDomain !== "test") throw new Error("Paystack transfer response was not from the test domain.");
+    if (!configuredTest && responseDomain === "test") throw new Error("Paystack returned a test transfer while live mode was selected.");
     let next = ["success", "successful"].includes(status) ? "success"
       : ["failed", "reversed"].includes(status) ? "failed" : "processing";
     if (next === "success") {
       const verified = await verifySellerTransfer(reference);
       const verifiedSuccess = ["success", "successful"].includes(String(verified?.status || "").toLowerCase());
+      const verifiedDomain = String(verified?.domain || "").toLowerCase();
+      if (configuredTest && verifiedDomain && verifiedDomain !== "test") throw new Error("Transfer verification returned an unexpected domain.");
+      if (!configuredTest && verifiedDomain === "test") throw new Error("Transfer verification returned test mode for a live payout.");
       next = verifiedSuccess
         ? (process.env.PAYSTACK_AUTOMATED_PAYOUTS_MODE === "test" ? "test_success" : "success")
         : "processing";
@@ -86,6 +93,7 @@ async function initiateEligibleSellerPayout(subOrderId) {
       { $set: {
         payoutTransferStatus: next,
         payoutTransferProviderId: result?.transfer_code || (result?.id != null ? String(result.id) : ""),
+        payoutTransferDomain: responseDomain,
         payoutTransferUpdatedAt: new Date(),
         ...(next === "success" ? { payoutStatus: "paid", payoutPaidAt: new Date(), payoutNote: "Confirmed by Paystack transfer response." } : {}),
         ...(next === "test_success" ? { payoutStatus: "test_completed", payoutNote: "Paystack test transfer succeeded. No real money was transferred." } : {}),
@@ -124,12 +132,17 @@ async function reconcileSellerPayout(subOrderId) {
   const status = String(transfer?.status || "").toLowerCase();
   if (["success", "successful"].includes(status)) {
     const testMode = process.env.PAYSTACK_AUTOMATED_PAYOUTS_MODE === "test";
+    const verifiedDomain = String(transfer?.domain || "").toLowerCase();
+    if ((testMode && verifiedDomain && verifiedDomain !== "test") || (!testMode && verifiedDomain === "test")) {
+      return { reconciled: false, reason: "Paystack transfer domain does not match the configured mode. Manual review is required." };
+    }
     await SubOrder.updateOne({ _id: subOrderId, payoutTransferReference: sub.payoutTransferReference }, {
       $set: {
         payoutTransferStatus: testMode ? "test_success" : "success",
         payoutStatus: testMode ? "test_completed" : "paid",
         ...(testMode ? {} : { payoutPaidAt: new Date() }),
         payoutTransferUpdatedAt: new Date(),
+        payoutTransferDomain: verifiedDomain,
         payoutTransferFailureReason: "",
         ...(testMode ? { payoutNote: "Paystack test transfer succeeded. No real money was transferred." } : {}),
       },
