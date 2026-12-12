@@ -474,7 +474,6 @@ exports.recordSellerPayoutPaid = asyncHandler(async (req, res) => {
     meta: { seller: String(sub.seller), sellerAmount: Math.max(0, Number(sub.sellerAmount || 0) - Number(sub.refundedSellerAmount || 0)), refundedSellerAmount: Number(sub.refundedSellerAmount || 0), transferReference, paidAt: now },
   });
   await require("../utils/financeNotify").notifyFinance({ subOrderId: id, stage: "payout_manual_success" });
-  await require("../utils/financeNotify").notifyFinance({ subOrderId: id, stage: "payout_manual_success" });
   res.json({ ok: true, payoutStatus: updated.payoutStatus, transferReference, paidAt: now });
 });
 
