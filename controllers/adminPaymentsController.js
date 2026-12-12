@@ -237,6 +237,22 @@ exports.getPayoutReadiness = asyncHandler(async (req, res) => {
   });
 });
 
+
+exports.retrySellerTransfer = asyncHandler(async (req, res) => {
+  const id = requireObjectId(req.params.id, "sub-order id");
+  const { retryFailedSellerPayout } = require("../services/sellerPayoutTransferService");
+  const result = await retryFailedSellerPayout(id);
+  if (!result.initiated) throw new HttpError(409, result.reason || "Transfer retry was not started.");
+  await logAudit(req, {
+    action: "seller_payout_retry",
+    targetType: "subOrder",
+    targetId: id,
+    reason: "Retry of a transfer after Paystack verification confirmed the previous attempt failed, reusing its original reference.",
+    meta: { reference: result.reference, status: result.status },
+  });
+  res.json({ message: "Paystack transfer retry submitted using the original reference.", payout: result });
+});
+
 exports.reconcileSellerTransfer = asyncHandler(async (req, res) => {
   const id = requireObjectId(req.params.id, "sub-order id");
   const { reconcileSellerPayout } = require("../services/sellerPayoutTransferService");
