@@ -1,6 +1,7 @@
 const mongoose = require("mongoose");
 const ShopOrder = require("../models/shopOrder");
 const SubOrder = require("../models/subOrder");
+const SellerPayoutDestination = require("../models/sellerPayoutDestination");
 const crypto = require("crypto");
 const { createRefund, retryRefund, listRefundBanks, resolveBankAccount, fetchRefundByReference, fetchRefundById } = require("../services/paymentService");
 const { asyncHandler, oneOf, parsePage, optionalQueryText, escapeRegex } = require("../utils/validate");
@@ -199,6 +200,38 @@ const Notification = require("../models/notification");
 const { HttpError, requireObjectId, requireText } = require("../utils/validate");
 const { logAudit } = require("../utils/audit");
 
+
+
+exports.getPayoutReadiness = asyncHandler(async (req, res) => {
+  const key = process.env.PAYSTACK_SECRET_KEY || "";
+  const keyMode = key.startsWith("sk_test_") ? "test" : key.startsWith("sk_live_") ? "live" : "missing";
+  const requestedMode = process.env.PAYSTACK_AUTOMATED_PAYOUTS_MODE || "not_set";
+  const enabled = process.env.PAYSTACK_AUTOMATED_PAYOUTS_ENABLED === "true";
+  const modeMatches = requestedMode === keyMode && ["test", "live"].includes(keyMode);
+  const [destinations, eligible, processing, needsReview] = await Promise.all([
+    SellerPayoutDestination.countDocuments({ status: "verified", manualReviewStatus: "approved", recipientRegistrationStatus: "created", paystackRecipientCode: { $type: "string", $ne: "" } }),
+    SubOrder.countDocuments({ payoutStatus: "eligible", payoutTransferStatus: "not_started", status: "delivered", receivedAt: { $ne: null } }),
+    SubOrder.countDocuments({ payoutTransferStatus: { $in: ["initiating", "processing"] } }),
+    SubOrder.countDocuments({ payoutTransferStatus: "needs_review" }),
+  ]);
+  res.json({
+    provider: "Paystack",
+    keyMode,
+    requestedMode,
+    modeMatches,
+    automatedPayoutsEnabled: enabled,
+    canAttemptTransfers: enabled && modeMatches,
+    emailConfigured: Boolean(process.env.BREVO_API_KEY && process.env.MAIL_FROM_EMAIL),
+    webhookSecretConfigured: Boolean(process.env.PAYSTACK_SECRET_KEY),
+    approvedRecipients: destinations,
+    eligibleSellerOrders: eligible,
+    transfersProcessing: processing,
+    transfersNeedingReview: needsReview,
+    note: enabled && modeMatches
+      ? `Automated transfers are enabled in ${keyMode.toUpperCase()} mode. Only use test recipients and test balances until live approval.`
+      : "Transfers are currently locked. Configure the matching test-mode settings before testing seller payouts.",
+  });
+});
 
 exports.reconcileSellerTransfer = asyncHandler(async (req, res) => {
   const id = requireObjectId(req.params.id, "sub-order id");
