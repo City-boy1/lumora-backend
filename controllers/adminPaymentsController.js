@@ -199,6 +199,16 @@ const Notification = require("../models/notification");
 const { HttpError, requireObjectId, requireText } = require("../utils/validate");
 const { logAudit } = require("../utils/audit");
 
+
+exports.reconcileSellerTransfer = asyncHandler(async (req, res) => {
+  const id = requireObjectId(req.params.id, "sub-order id");
+  const { reconcileSellerPayout } = require("../services/sellerPayoutTransferService");
+  const result = await reconcileSellerPayout(id);
+  if (!result.reconciled) throw new HttpError(409, result.reason || "Transfer could not be reconciled.");
+  const sub = await SubOrder.findById(id).select("payoutStatus payoutTransferStatus payoutTransferReference payoutPaidAt payoutTransferFailureReason").lean();
+  res.json({ message: "Paystack transfer status refreshed.", payout: sub });
+});
+
 exports.listSellerPayouts = asyncHandler(async (req, res) => {
   const payoutStatus = oneOf(req.query.status, ["held", "eligible", "queued", "paid"], "payout status");
   const page = parsePage(req.query.page);
