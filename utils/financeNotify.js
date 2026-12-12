@@ -38,6 +38,15 @@ async function notifyFinance({ subOrderId, stage, reason = "" }) {
         sellerText: `Your settlement of ${money(sub.sellerAmount)} for order ${order.orderNumber} has been submitted to Paystack. Status: processing. LUMORA will update you after provider confirmation.`,
         buyerText: `The seller settlement for order ${order.orderNumber} is being processed after receipt confirmation.`,
       },
+      payout_test_success: {
+        sellerTitle: "Test payout completed",
+        sellerMessage: `Paystack confirmed the test transfer of ${money(sub.sellerAmount)} for order ${order.orderNumber}. This is a simulation; no real money was transferred.`,
+        buyerTitle: "Test seller settlement completed",
+        buyerMessage: `The test transfer for the seller on order ${order.orderNumber} was confirmed. No real money was transferred.`,
+        subject: `Test payout completed · order ${order.orderNumber}`,
+        sellerText: `Paystack confirmed the test transfer of ${money(sub.sellerAmount)} for order ${order.orderNumber}. This is a simulation; no real money was transferred.`,
+        buyerText: `The test transfer for the seller on order ${order.orderNumber} was confirmed. No real money was transferred.`,
+      },
       payout_success: {
         sellerTitle: "Seller payout completed",
         sellerMessage: `Paystack confirmed your settlement of ${money(sub.sellerAmount)} for order ${order.orderNumber}.`,
@@ -71,7 +80,7 @@ async function notifyFinance({ subOrderId, stage, reason = "" }) {
       docs.push({ recipient: sub.buyer, type: "order_update", title: copy.buyerTitle, message: copy.buyerMessage, link: `/dashboard/orders?order=${order._id}`, relatedOrder: order._id });
     }
     if (docs.length) await Notification.insertMany(docs, { ordered: false });
-    const mode = process.env.PAYSTACK_AUTOMATED_PAYOUTS_MODE === "test" ? "TEST MODE" : "LUMORA";
+    const mode = process.env.PAYSTACK_AUTOMATED_PAYOUTS_MODE === "test" ? "TEST MODE · NO REAL MONEY" : "LUMORA";
     if (seller?.email) await sendMail({
       to: seller.email, subject: copy.subject,
       text: `Hi ${seller.name || "Seller"},\n\n${copy.sellerText}\n\n${mode} · LUMORA`,
