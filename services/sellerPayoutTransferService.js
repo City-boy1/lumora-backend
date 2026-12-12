@@ -34,6 +34,9 @@ async function eligibleSnapshot(subOrderId) {
       !["none", "failed", "partially_refunded"].includes(order.payment?.refundStatus || "none") ||
       dispute || !destination || destination.status !== "verified" ||
       destination.manualReviewStatus !== "approved" ||
+      destination.identityVerifiedAt == null ||
+      destination.ownershipMatchStatus !== "matched" ||
+      !destination.identityVerificationMethod ||
       destination.recipientRegistrationStatus !== "created" ||
       !destination.paystackRecipientCode || !seller?.email) return null;
   const net = Math.max(0, Number(sub.sellerAmount || 0) - Number(sub.refundedSellerAmount || 0));
