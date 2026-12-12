@@ -26,6 +26,47 @@ exports.listMyPayoutProviders = async (req, res) => {
   }
 };
 
+exports.registerMyMobileMoneyRecipient = async (req, res) => {
+  const destination = await SellerPayoutDestination.findOne({ seller: req.user.id })
+    .select("+accountNameEncrypted +accountNumberEncrypted +paystackRecipientCode");
+  if (!destination || destination.method !== "mobile_money") return res.status(404).json({ message: "Save a Mobile Money destination first." });
+  if (destination.recipientRegistrationStatus === "created" && destination.paystackRecipientCode) {
+    return res.json({ message: "Your Paystack recipient is already registered. Ownership is not independently verified, so manual review is still required.", destination: mask(destination) });
+  }
+  const providers = await listPayoutProviders({ method: "mobile_money" });
+  const provider = providers.find((item) => item.name.toLowerCase() === destination.providerName.toLowerCase());
+  if (!provider) return res.status(400).json({ message: "Select a Mobile Money network returned by Paystack." });
+  const number = decrypt(destination.accountNumberEncrypted);
+  const normalized = number.startsWith("+233") ? `0${number.slice(4)}` : number;
+  if (!/^0\d{9}$/.test(normalized)) return res.status(400).json({ message: "Enter a Ghanaian Mobile Money number in 0XXXXXXXXX or +233XXXXXXXXX format." });
+  const claim = await SellerPayoutDestination.updateOne({
+    _id: destination._id, recipientRegistrationStatus: "not_started",
+    paystackRecipientCode: { $in: ["", null] },
+  }, { $set: { recipientRegistrationStatus: "creating", recipientRegistrationStartedAt: new Date(), providerCode: provider.code } });
+  if (claim.modifiedCount !== 1) return res.status(409).json({ message: "Recipient registration is already in progress or needs review. Contact support before retrying." });
+  try {
+    const recipient = await createTransferRecipient({
+      type: "mobile_money", name: decrypt(destination.accountNameEncrypted),
+      accountNumber: normalized, bankCode: provider.code,
+      metadata: { sellerId: String(req.user.id), destinationId: String(destination._id) },
+    });
+    await SellerPayoutDestination.updateOne({ _id: destination._id, recipientRegistrationStatus: "creating" }, {
+      $set: { recipientRegistrationStatus: "created", paystackRecipientCode: recipient.recipientCode, status: "pending_verification", manualReviewStatus: "not_reviewed", verificationMethod: null },
+    });
+    await logAudit(req, {
+      action: "seller_payout_recipient_registered", targetType: "seller_payout_destination",
+      targetId: destination._id, targetLabel: destination.providerName,
+      reason: "Paystack Mobile Money recipient created; ownership remains subject to manual verification.",
+      meta: { method: "mobile_money", providerName: destination.providerName, accountLast4: destination.accountLast4 },
+    });
+    const updated = await SellerPayoutDestination.findById(destination._id).lean();
+    res.json({ message: "Paystack Mobile Money recipient registered. This does not prove ownership; manual review is required and payouts remain disabled.", destination: mask(updated) });
+  } catch (error) {
+    await SellerPayoutDestination.updateOne({ _id: destination._id, recipientRegistrationStatus: "creating" }, { $set: { recipientRegistrationStatus: "needs_review" } });
+    res.status(error.statusCode || 502).json({ message: "Recipient registration has an uncertain result and is locked for review to prevent duplicates. Contact support before retrying." });
+  }
+};
+
 exports.verifyMyPayoutDestination = async (req, res) => {
   const destination = await SellerPayoutDestination.findOne({ seller: req.user.id }).select("+accountNameEncrypted +accountNumberEncrypted");
   if (!destination) return res.status(404).json({ message: "Save a payout destination first." });
