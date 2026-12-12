@@ -120,9 +120,9 @@ exports.confirmMyPayoutDestination = async (req, res) => {
     });
     await SellerPayoutDestination.updateOne({ _id: destination._id }, { $set: {
       status: "verified", manualReviewStatus: "not_reviewed", paystackRecipientCode: recipient.recipientCode, recipientRegistrationStatus: "created",
-      providerVerifiedAt: new Date(), verificationMethod: "paystack_bank_resolve",
+      providerVerifiedAt: new Date(), verificationMethod: "paystack_bank_resolve", providerResolvedNameEncrypted: encrypt(resolvedName), ownershipMatchStatus: "pending",
       reviewedBy: null, reviewedAt: new Date(), reviewReason: "Seller confirmed Paystack-resolved bank account name before recipient creation.",
-    }, $unset: { pendingResolvedNameEncrypted: 1, pendingResolvedNumberEncrypted: 1, pendingResolvedAt: 1 } });
+    }, $unset: { pendingResolvedNameEncrypted: 1, pendingResolvedNumberEncrypted: 1, pendingResolvedAt: 1, identityLegalNameEncrypted: 1, identityVerifiedAt: 1, identityVerificationMethod: 1, identityEvidenceReference: 1 } });
     await logAudit(req, {
       action: "seller_payout_destination_provider_verified", targetType: "seller_payout_destination",
       targetId: destination._id, targetLabel: destination.providerName,
@@ -161,7 +161,7 @@ exports.saveMyPayoutDestination = async (req, res) => {
     };
     const destination = await SellerPayoutDestination.findOneAndUpdate(
       { seller: req.user.id },
-      { $set: payload, $unset: { providerCode: 1, paystackRecipientCode: 1, pendingResolvedNameEncrypted: 1, pendingResolvedNumberEncrypted: 1, pendingResolvedAt: 1 }, $setOnInsert: { seller: req.user.id } },
+      { $set: payload, $unset: { providerCode: 1, paystackRecipientCode: 1, pendingResolvedNameEncrypted: 1, pendingResolvedNumberEncrypted: 1, pendingResolvedAt: 1, providerResolvedNameEncrypted: 1, identityLegalNameEncrypted: 1, identityVerifiedAt: 1, identityVerificationMethod: 1, identityEvidenceReference: 1, ownershipMatchStatus: 1 }, $setOnInsert: { seller: req.user.id } },
       { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true }
     ).select("-accountNameEncrypted -accountNumberEncrypted").lean();
     res.json({ message: "Payout destination saved securely. It is pending verification and cannot yet be used for a payout.", destination: mask(destination) });
