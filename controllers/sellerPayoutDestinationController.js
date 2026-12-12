@@ -33,12 +33,12 @@ exports.listMyPayoutProviders = async (req, res) => {
 const { verifyMobileMoneyWallet } = require("../services/mobileMoneyNameVerification");
 
 const normalizeAccountName = (value) => String(value || "")
-  .normalize("NFKD").replace(/[\\u0300-\\u036f]/g, "")
+  .normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
   .toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
-  .split(/\\s+/).filter(Boolean).sort().join(" ");
+  .split(/\s+/).filter(Boolean).sort().join(" ");
 
 const normalizeGhanaNumber = (value) => {
-  const digits = String(value || "").replace(/\\D/g, "");
+  const digits = String(value || "").replace(/\D/g, "");
   if (digits.startsWith("233") && digits.length === 12) return `0${digits.slice(3)}`;
   return digits;
 };
@@ -61,7 +61,7 @@ exports.verifyMyPayoutDestination = async (req, res) => {
       const provider = providers.find((item) => item.name.toLowerCase() === destination.providerName.toLowerCase());
       if (!provider) return res.status(400).json({ message: "Choose a bank supported by the payment provider." });
       resolved = await resolveBankAccount({ accountNumber, bankCode: provider.code });
-      if (String(resolved.accountNumber).replace(/\\D/g, "") !== accountNumber.replace(/\\D/g, "")) {
+      if (String(resolved.accountNumber).replace(/\D/g, "") !== accountNumber.replace(/\D/g, "")) {
         return res.status(422).json({ message: "The bank returned a different account number. No payout recipient was created." });
       }
       providerCode = provider.code;
@@ -222,12 +222,12 @@ exports.saveMyPayoutDestination = async (req, res) => {
   const method = clean(req.body?.method, 20);
   const providerName = clean(req.body?.providerName, 100);
   const accountName = clean(req.body?.accountName, 100);
-  const accountNumber = clean(req.body?.accountNumber, 30).replace(/[\\s-]/g, "");
+  const accountNumber = clean(req.body?.accountNumber, 30).replace(/[\s-]/g, "");
   if (!["bank", "mobile_money"].includes(method)) return res.status(400).json({ message: "Choose bank or Mobile Money." });
   if (providerName.length < 2) return res.status(400).json({ message: "Choose a bank or Mobile Money network." });
   if (accountName.length < 2) return res.status(400).json({ message: "Enter the name registered to this account." });
-  if (method === "bank" && !/^\\d{6,20}$/.test(accountNumber)) return res.status(400).json({ message: "Enter a valid bank account number." });
-  if (method === "mobile_money" && !/^\\+?\\d{9,15}$/.test(accountNumber)) return res.status(400).json({ message: "Enter a valid Mobile Money number, including country code where needed." });
+  if (method === "bank" && !/^\d{6,20}$/.test(accountNumber)) return res.status(400).json({ message: "Enter a valid bank account number." });
+  if (method === "mobile_money" && !/^\+?\d{9,15}$/.test(accountNumber)) return res.status(400).json({ message: "Enter a valid Mobile Money number, including country code where needed." });
 
   const payload = {
     method,
