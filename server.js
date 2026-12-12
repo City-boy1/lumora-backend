@@ -26,6 +26,7 @@ const Stores = require("./routes/stores");
 const ConnectDB = require("./config/dbConfig");
 const sanitizeInput = require("./middleware/sanitizeInput");
 const { paystackWebhook } = require("./controllers/paymentController");
+const { checkStorageEnv } = require("./services/storage");
 
 const app = express();
 const isProd = process.env.NODE_ENV === "production";
@@ -176,6 +177,7 @@ let server;
 
 async function start() {
   checkEnv();
+  checkStorageEnv();
 
   await ConnectDB();
   // Make sure we really are connected (works whether or not ConnectDB returns a promise).
