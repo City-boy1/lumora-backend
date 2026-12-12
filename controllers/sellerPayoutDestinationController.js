@@ -27,115 +27,159 @@ exports.listMyPayoutProviders = async (req, res) => {
   }
 };
 
-exports.registerMyMobileMoneyRecipient = async (req, res) => {
-  const destination = await SellerPayoutDestination.findOne({ seller: req.user.id })
-    .select("+accountNameEncrypted +accountNumberEncrypted +paystackRecipientCode");
-  if (!destination || destination.method !== "mobile_money" || destination.status === "rejected") return res.status(404).json({ message: "Save an active Mobile Money destination first." });
-  if (destination.recipientRegistrationStatus === "created" && destination.paystackRecipientCode) {
-    return res.json({ message: "Your Paystack recipient is already registered. Ownership is not independently verified, so manual review is still required.", destination: mask(destination) });
-  }
-  const providers = await listPayoutProviders({ method: "mobile_money" });
-  const provider = providers.find((item) => item.name.toLowerCase() === destination.providerName.toLowerCase());
-  if (!provider) return res.status(400).json({ message: "Select a Mobile Money network returned by Paystack." });
-  const number = decrypt(destination.accountNumberEncrypted);
-  const normalized = number.startsWith("+233") ? `0${number.slice(4)}` : number;
-  if (!/^0\d{9}$/.test(normalized)) return res.status(400).json({ message: "Enter a Ghanaian Mobile Money number in 0XXXXXXXXX or +233XXXXXXXXX format." });
-  const claim = await SellerPayoutDestination.updateOne({
-    _id: destination._id, status: "pending_verification", recipientRegistrationStatus: "not_started",
-    paystackRecipientCode: { $in: ["", null] },
-  }, { $set: { recipientRegistrationStatus: "creating", recipientRegistrationStartedAt: new Date(), providerCode: provider.code } });
-  if (claim.modifiedCount !== 1) return res.status(409).json({ message: "Recipient registration is already in progress or needs review. Contact support before retrying." });
-  try {
-    const recipient = await createTransferRecipient({
-      type: "mobile_money", name: decrypt(destination.accountNameEncrypted),
-      accountNumber: normalized, bankCode: provider.code,
-      metadata: { sellerId: String(req.user.id), destinationId: String(destination._id) },
-    });
-    await SellerPayoutDestination.updateOne({ _id: destination._id, recipientRegistrationStatus: "creating" }, {
-      $set: { recipientRegistrationStatus: "created", paystackRecipientCode: recipient.recipientCode, status: "pending_verification", manualReviewStatus: "not_reviewed", verificationMethod: null },
-    });
-    await logAudit(req, {
-      action: "seller_payout_recipient_registered", targetType: "seller_payout_destination",
-      targetId: destination._id, targetLabel: destination.providerName,
-      reason: "Paystack Mobile Money recipient created; ownership remains subject to manual verification.",
-      meta: { method: "mobile_money", providerName: destination.providerName, accountLast4: destination.accountLast4 },
-    });
-    const updated = await SellerPayoutDestination.findById(destination._id).lean();
-    res.json({ message: "Paystack Mobile Money recipient registered. This does not prove ownership; manual review is required and payouts remain disabled.", destination: mask(updated) });
-  } catch (error) {
-    await SellerPayoutDestination.updateOne({ _id: destination._id, recipientRegistrationStatus: "creating" }, { $set: { recipientRegistrationStatus: "needs_review" } });
-    res.status(error.statusCode || 502).json({ message: "Recipient registration has an uncertain result and is locked for review to prevent duplicates. Contact support before retrying." });
-  }
-};
+const { verifyMobileMoneyWallet } = require("../services/mobileMoneyNameVerification");
 
-exports.verifyMyPayoutDestination = async (req, res) => {
-  const destination = await SellerPayoutDestination.findOne({ seller: req.user.id }).select("+accountNameEncrypted +accountNumberEncrypted +paystackRecipientCode");
-  if (!destination || destination.status === "rejected") return res.status(404).json({ message: "Save an active payout destination first." });
-  if (destination.recipientRegistrationStatus === "created" && destination.paystackRecipientCode) return res.json({ message: "Paystack recipient is already registered.", destination: mask(destination) });
-  if (destination.method !== "bank") return res.status(409).json({ message: "Mobile Money recipient registration is not yet available in this verification step." });
-  try {
-    const providers = await listPayoutProviders({ method: "bank" });
-    const provider = providers.find((item) => item.name.toLowerCase() === destination.providerName.toLowerCase());
-    if (!provider) return res.status(400).json({ message: "Choose a bank name returned by Paystack." });
-    const accountNumber = decrypt(destination.accountNumberEncrypted);
-    const resolved = await resolveBankAccount({ accountNumber, bankCode: provider.code });
-    if (String(resolved.accountNumber).replace(/\D/g, "") !== accountNumber.replace(/\D/g, "")) {
-      return res.status(422).json({ message: "Paystack returned a different account number. No recipient was created." });
-    }
-    await SellerPayoutDestination.updateOne({ _id: destination._id }, { $set: {
-      providerCode: provider.code,
-      pendingResolvedNameEncrypted: encrypt(resolved.accountName),
-      pendingResolvedNumberEncrypted: encrypt(resolved.accountNumber),
-      pendingResolvedAt: new Date(),
-    } });
-    res.json({
-      message: "Paystack found this bank account. Confirm that the registered name belongs to you before creating the payout recipient.",
-      resolvedAccountName: resolved.accountName,
-      accountLast4: resolved.accountNumber.slice(-4),
-      confirmationRequired: true,
-    });
-  } catch (error) {
-    res.status(error.statusCode || 502).json({ message: error.statusCode === 503 ? error.message : "Paystack could not resolve this bank account. Your destination remains unverified." });
-  }
-};
+const normalizeAccountName = (value) => String(value || "")
+  .normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
+  .split(/\\s+/).filter(Boolean).sort().join(" ");
 
-exports.confirmMyPayoutDestination = async (req, res) => {
-  const confirmed = req.body?.confirm === true;
-  if (!confirmed) return res.status(400).json({ message: "Confirm that the resolved bank account belongs to you." });
+async function verifyAndRegisterDestination(req, res) {
   const destination = await SellerPayoutDestination.findOne({ seller: req.user.id })
     .select("+accountNameEncrypted +accountNumberEncrypted +pendingResolvedNameEncrypted +pendingResolvedNumberEncrypted +paystackRecipientCode");
-  if (!destination || destination.method !== "bank" || !destination.pendingResolvedAt ||
-      Date.now() - new Date(destination.pendingResolvedAt).getTime() > 10 * 60 * 1000) {
-    return res.status(409).json({ message: "The bank verification has expired. Resolve the account again." });
+  if (!destination || destination.status === "rejected") return res.status(404).json({ message: "Save an active payout destination first." });
+  if (destination.status === "verified" && destination.manualReviewStatus === "approved" &&
+      destination.ownershipMatchStatus === "matched" && destination.paystackRecipientCode) {
+    return res.json({ message: "Your payout account is verified and ready for seller settlements.", destination: mask(destination) });
   }
-  const claim = await SellerPayoutDestination.updateOne({ _id: destination._id, recipientRegistrationStatus: "not_started", pendingResolvedAt: destination.pendingResolvedAt, paystackRecipientCode: { $in: ["", null] } }, { $set: { recipientRegistrationStatus: "creating", recipientRegistrationStartedAt: new Date() } });
-  if (claim.modifiedCount !== 1) return res.status(409).json({ message: "Recipient registration is already in progress or needs review. Do not retry; contact LUMORA support if the status does not update." });
+
+  const enteredName = decrypt(destination.accountNameEncrypted);
+  const accountNumber = decrypt(destination.accountNumberEncrypted);
+  let resolved;
+  let recipientType;
+  let providerCode;
+
   try {
-    const resolvedName = decrypt(destination.pendingResolvedNameEncrypted);
-    const resolvedNumber = decrypt(destination.pendingResolvedNumberEncrypted);
-    const recipient = await createTransferRecipient({
-      type: "ghipss", name: resolvedName, accountNumber: resolvedNumber,
-      bankCode: destination.providerCode,
-      metadata: { sellerId: String(req.user.id), destinationId: String(destination._id) },
-    });
-    await SellerPayoutDestination.updateOne({ _id: destination._id }, { $set: {
-      status: "verified", manualReviewStatus: "not_reviewed", paystackRecipientCode: recipient.recipientCode, recipientRegistrationStatus: "created",
-      providerVerifiedAt: new Date(), verificationMethod: "paystack_bank_resolve", providerResolvedNameEncrypted: encrypt(resolvedName), ownershipMatchStatus: "pending",
-      reviewedBy: null, reviewedAt: new Date(), reviewReason: "Seller confirmed Paystack-resolved bank account name before recipient creation.",
-    }, $unset: { pendingResolvedNameEncrypted: 1, pendingResolvedNumberEncrypted: 1, pendingResolvedAt: 1, identityLegalNameEncrypted: 1, identityVerifiedAt: 1, identityVerificationMethod: 1, identityEvidenceReference: 1 } });
-    await logAudit(req, {
-      action: "seller_payout_destination_provider_verified", targetType: "seller_payout_destination",
-      targetId: destination._id, targetLabel: destination.providerName,
-      reason: "Seller confirmed the Paystack-resolved bank account before recipient registration.",
-      meta: { method: "bank", providerName: destination.providerName, accountLast4: destination.accountLast4, verificationMethod: "paystack_bank_resolve" },
-    });
-    const updated = await SellerPayoutDestination.findById(destination._id).lean();
-    res.json({ message: "Paystack recipient registered. Automated payouts remain disabled.", destination: mask(updated) });
+    if (destination.method === "bank") {
+      const providers = await listPayoutProviders({ method: "bank" });
+      const provider = providers.find(item => item.name.toLowerCase() === destination.providerName.toLowerCase());
+      if (!provider) return res.status(400).json({ message: "Choose a bank returned by the payment provider." });
+      resolved = await resolveBankAccount({ accountNumber, bankCode: provider.code });
+      if (String(resolved.accountNumber).replace(/\\D/g, "") !== accountNumber.replace(/\\D/g, "")) {
+        return res.status(422).json({ message: "The bank provider returned a different account number. No recipient was created." });
+      }
+      recipientType = "ghipss";
+      providerCode = provider.code;
+    } else {
+      resolved = await verifyMobileMoneyWallet({ providerName: destination.providerName, accountNumber });
+      const providers = await listPayoutProviders({ method: "mobile_money" });
+      const provider = providers.find(item => item.name.toLowerCase() === destination.providerName.toLowerCase());
+      if (!provider) return res.status(400).json({ message: "This Mobile Money network is not enabled for Paystack payouts." });
+      recipientType = "mobile_money";
+      providerCode = provider.code;
+    }
   } catch (error) {
-    await SellerPayoutDestination.updateOne({ _id: destination._id, recipientRegistrationStatus: "creating" }, { $set: { recipientRegistrationStatus: "needs_review" } });
-    res.status(error.statusCode || 502).json({ message: "Paystack recipient registration has an uncertain result. It has been locked for review to prevent duplicate recipients. Contact LUMORA support before retrying." });
+    await SellerPayoutDestination.updateOne({ _id: destination._id }, { $set: {
+      status: "pending_verification", manualReviewStatus: "not_reviewed",
+      ownershipMatchStatus: "pending",
+      verificationFailureReason: String(error.message || "Provider could not verify the account.").slice(0, 300),
+    } });
+    return res.status(error.statusCode || 502).json({ message: error.message || "We could not verify this account right now. Check the details and try again." });
   }
-};
+
+  const resolvedName = String(resolved.accountName || "").trim();
+  const enteredNormalized = normalizeAccountName(enteredName);
+  const resolvedNormalized = normalizeAccountName(resolvedName);
+  await SellerPayoutDestination.updateOne({ _id: destination._id }, { $set: {
+    providerCode,
+    providerResolvedNameEncrypted: encrypt(resolvedName),
+    providerVerifiedAt: new Date(),
+    verificationFailureReason: "",
+  } });
+
+  if (!enteredNormalized || enteredNormalized !== resolvedNormalized) {
+    await SellerPayoutDestination.updateOne({ _id: destination._id }, { $set: {
+      status: "pending_verification",
+      manualReviewStatus: "not_reviewed",
+      ownershipMatchStatus: "mismatch",
+      verificationFailureReason: "The name registered to this account does not match the name entered. Check the account number, network or bank and correct the details.",
+    } });
+    await logAudit(req, {
+      action: "seller_payout_name_mismatch",
+      targetType: "seller_payout_destination",
+      targetId: destination._id,
+      targetLabel: destination.providerName,
+      reason: "Provider returned an account name that did not match the seller-entered account holder name.",
+      meta: { method: destination.method, providerName: destination.providerName, accountLast4: destination.accountLast4 },
+    });
+    return res.status(422).json({
+      code: "PAYOUT_ACCOUNT_NAME_MISMATCH",
+      message: "The name registered to this account does not match. Please check the account number and network, or enter the exact name registered to the account.",
+      resolvedAccountName: resolvedName,
+      accountLast4: destination.accountLast4,
+    });
+  }
+
+  const claim = await SellerPayoutDestination.updateOne({
+    _id: destination._id,
+    updatedBySellerAt: destination.updatedBySellerAt,
+    status: { $ne: "rejected" },
+    recipientRegistrationStatus: { $in: ["not_started", "needs_review"] },
+  }, { $set: {
+    recipientRegistrationStatus: "creating",
+    recipientRegistrationStartedAt: new Date(),
+    providerCode,
+  } });
+  if (claim.modifiedCount !== 1 && !(destination.recipientRegistrationStatus === "created" && destination.paystackRecipientCode)) {
+    return res.status(409).json({ message: "Verification is already being completed. Refresh the payout status before trying again." });
+  }
+
+  try {
+    let recipientCode = destination.paystackRecipientCode;
+    if (!recipientCode) {
+      const recipient = await createTransferRecipient({
+        type: recipientType,
+        name: resolvedName,
+        accountNumber: destination.method === "bank" ? resolved.accountNumber : resolved.accountNumber,
+        bankCode: providerCode,
+        metadata: { sellerId: String(req.user.id), destinationId: String(destination._id) },
+      });
+      recipientCode = recipient.recipientCode;
+    }
+    const updated = await SellerPayoutDestination.findOneAndUpdate(
+      { _id: destination._id, recipientRegistrationStatus: "creating", updatedBySellerAt: destination.updatedBySellerAt },
+      { $set: {
+        status: "verified",
+        manualReviewStatus: "approved",
+        ownershipMatchStatus: "matched",
+        identityVerifiedAt: new Date(),
+        identityVerificationMethod: "provider_name_match",
+        identityEvidenceReference: destination.method === "bank" ? "paystack_bank_account_resolve" : "hubtel_mobile_money_name_enquiry",
+        verificationMethod: destination.method === "bank" ? "paystack_bank_resolve" : "provider_name_match",
+        recipientRegistrationStatus: "created",
+        paystackRecipientCode: recipientCode,
+        providerVerifiedAt: new Date(),
+        reviewedAt: new Date(),
+        reviewedBy: null,
+        reviewReason: "Automatically verified: provider-registered account name matched the seller-entered account name.",
+        verificationFailureReason: "",
+      } },
+      { new: true }
+    );
+    if (!updated) return res.status(409).json({ message: "The payout details changed during verification. Please refresh and verify again." });
+    await logAudit(req, {
+      action: "seller_payout_destination_auto_verified",
+      targetType: "seller_payout_destination",
+      targetId: destination._id,
+      targetLabel: destination.providerName,
+      reason: "Provider-resolved account name matched the seller-entered account name and an active Paystack recipient was registered.",
+      meta: { method: destination.method, providerName: destination.providerName, accountLast4: destination.accountLast4, verificationMethod: updated.verificationMethod },
+    });
+    return res.json({ message: "Your payout account name matches the registered account. Your payout destination is verified and ready for future settlements.", destination: mask(updated) });
+  } catch (error) {
+    await SellerPayoutDestination.updateOne({ _id: destination._id, recipientRegistrationStatus: "creating" }, { $set: {
+      recipientRegistrationStatus: "needs_review",
+      status: "pending_verification",
+      manualReviewStatus: "not_reviewed",
+      ownershipMatchStatus: "pending",
+      verificationFailureReason: "The account name matched, but Paystack recipient registration needs reconciliation. No payout is enabled yet.",
+    } });
+    return res.status(error.statusCode || 502).json({ message: "The account name matched, but payout setup could not be completed. Your details are saved safely; please retry later or contact support." });
+  }
+}
+
+exports.registerMyMobileMoneyRecipient = async (req, res) => verifyAndRegisterDestination(req, res);
+exports.verifyMyPayoutDestination = async (req, res) => verifyAndRegisterDestination(req, res);
+exports.confirmMyPayoutDestination = async (req, res) => verifyAndRegisterDestination(req, res);
 
 exports.getMyPayoutDestination = async (req, res) => {
   const destination = await SellerPayoutDestination.findOne({ seller: req.user.id }).select("-accountNameEncrypted -accountNumberEncrypted").lean();
