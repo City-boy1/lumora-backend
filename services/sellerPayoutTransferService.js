@@ -26,7 +26,7 @@ async function eligibleSnapshot(subOrderId) {
   if (!sub || sub.payoutStatus !== "eligible" || sub.status !== "delivered" || !sub.receivedAt) return null;
   const [order, destination, dispute, seller] = await Promise.all([
     ShopOrder.findById(sub.order).select("payment.status payment.refundStatus").lean(),
-    SellerPayoutDestination.findOne({ seller: sub.seller }).select("+paystackRecipientCode").lean(),
+    SellerPayoutDestination.findOne({ seller: sub.seller }).select("+paystackRecipientCode +providerResolvedNameEncrypted").lean(),
     Dispute.exists({ subOrder: sub._id, status: "open" }),
     User.findById(sub.seller).select("email").lean(),
   ]);
