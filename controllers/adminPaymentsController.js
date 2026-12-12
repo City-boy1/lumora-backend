@@ -749,3 +749,6 @@ exports.retryOrderRefund = asyncHandler(async (req, res) => {
     throw error;
   }
 });
+
+// Pure allocation helper is exported for deterministic unit tests.
+exports._buildRefundAllocation = buildRefundAllocation;
