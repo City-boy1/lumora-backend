@@ -31,7 +31,6 @@ async function eligibleSnapshot(subOrderId) {
     User.findById(sub.seller).select("email").lean(),
   ]);
   if (!order || order.payment?.status !== "paid" ||
-      !["none", "failed", "partially_refunded"].includes(order.payment?.refundStatus || "none") ||
       dispute || !destination || destination.status !== "verified" ||
       destination.manualReviewStatus !== "approved" ||
       destination.identityVerifiedAt == null ||
