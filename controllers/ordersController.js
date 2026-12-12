@@ -102,6 +102,10 @@ const shapeSub = (s) => ({
   timeline: (s.timeline || []).map((t) => ({ status: t.status, at: t.at, note: t.note })),
   deliveredAt: s.deliveredAt || null,
   receivedAt: s.receivedAt || null,
+  receivedBy: s.receivedBy || null,
+  payoutStatus: s.payoutStatus || "not_ready",
+  payoutTransferStatus: s.payoutTransferStatus || "not_started",
+  payoutPaidAt: s.payoutPaidAt || null,
     cancelRequest: shapeCancelRequest(s.cancelRequest),
   dispute: s.dispute ? { status: s.dispute.status, adminNote: s.dispute.adminNote || "" } : null,
 });
