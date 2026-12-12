@@ -568,8 +568,14 @@ exports.initiateOrderRefund = asyncHandler(async (req, res) => {
   const targetSub = subs.find((sub) => String(sub._id) === String(targetSubOrderId));
   if (!targetSub || targetSub.status !== "cancelled") throw new HttpError(409, "Only a cancelled seller order can be refunded from this screen.");
   if (["queued", "paid"].includes(targetSub.payoutStatus)) throw new HttpError(409, "This seller order already has a payout queued or recorded. It needs manual finance review.");
-  const targetRefundable = Math.max(0, Math.round((Number(targetSub.subtotal || 0) - Number(targetSub.refundedSubtotal || 0)) * 100) / 100);
+  const activeRefunds = (order.refunds || []).filter((refund) => ["pending", "processing", "needs_attention", "pending_review"].includes(refund.status));
+  const reservedForTarget = activeRefunds.reduce((sum, refund) => sum + (refund.sellerAllocations || [])
+    .filter((allocation) => String(allocation.subOrder) === String(targetSubOrderId))
+    .reduce((inner, allocation) => inner + Number(allocation.amount || 0), 0), 0);
+  const targetRefundable = Math.max(0, Math.round((Number(targetSub.subtotal || 0) - Number(targetSub.refundedSubtotal || 0) - reservedForTarget) * 100) / 100);
   if (amount > targetRefundable) throw new HttpError(409, "The refund exceeds the remaining amount for this cancelled seller order.");
+  const orderRefundable = Math.max(0, Number(order.grandTotal || 0) - Number(order.payment?.refundedAmount || 0) - Number(order.payment?.refundReservedAmount || 0));
+  if (amount > orderRefundable) throw new HttpError(409, "The refund exceeds the remaining amount paid by the buyer.");
 
   const current = await ShopOrder.findOneAndUpdate(
     {
