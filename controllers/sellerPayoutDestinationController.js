@@ -15,7 +15,7 @@ const mask = (doc) => ({
   verificationMethod: doc.verificationMethod || null,
   providerVerifiedAt: doc.providerVerifiedAt || null,
   ownershipMatchStatus: doc.ownershipMatchStatus || "pending",
-  enteredAccountName: doc.enteredAccountName || "",
+  enteredAccountName: doc.accountNameEncrypted ? decrypt(doc.accountNameEncrypted) : "",
   providerResolvedAccountName: doc.providerResolvedNameEncrypted ? decrypt(doc.providerResolvedNameEncrypted) : "",
   confirmationRequired: doc.ownershipMatchStatus === "matched" && doc.status !== "verified",
   verificationFailureReason: doc.verificationFailureReason || "",
@@ -217,7 +217,7 @@ exports.confirmMyPayoutDestination = async (req, res) => {
 exports.registerMyMobileMoneyRecipient = async (req, res) => verifyMyPayoutDestination(req, res);
 
 exports.getMyPayoutDestination = async (req, res) => {
-  const destination = await SellerPayoutDestination.findOne({ seller: req.user.id }).select("-accountNameEncrypted -accountNumberEncrypted").lean();
+  const destination = await SellerPayoutDestination.findOne({ seller: req.user.id }).select("+accountNameEncrypted -accountNumberEncrypted").lean();
   res.json({ destination: destination ? mask(destination) : null });
 };
 
