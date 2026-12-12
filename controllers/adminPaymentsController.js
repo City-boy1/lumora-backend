@@ -67,27 +67,31 @@ exports.listPaymentOversight = asyncHandler(async (req, res) => {
       { $group: { _id: null, amount: { $sum: "$grandTotal" }, count: { $sum: 1 } } },
     ]),
     ShopOrder.countDocuments({ "payment.status": "failed" }),
-    ShopOrder.aggregate([
-      { $match: { "payment.refundStatus": { $in: ["pending_review", "processing", "needs_attention"] } } },
+    SubOrder.aggregate([
+      { $match: { status: "cancelled" } },
+      { $lookup: { from: "shoporders", localField: "order", foreignField: "_id", as: "parent" } },
+      { $unwind: "$parent" },
+      { $match: { "parent.payment.status": "paid" } },
       { $addFields: {
-        _reviewRefunds: {
-          $filter: {
-            input: { $ifNull: ["$refunds", []] },
-            as: "refund",
-            cond: { $in: ["$refund.status", ["pending", "processing", "needs_attention", "pending_review"]] },
-          },
-        },
+        _activeRefunds: { $filter: {
+          input: { $ifNull: ["$parent.refunds", []] }, as: "refund",
+          cond: { $in: ["$refund.status", ["pending", "processing", "needs_attention", "pending_review"]] },
+        } },
       } },
       { $addFields: {
-        _reviewAmount: {
-          $cond: [
-            { $gt: [{ $size: "$_reviewRefunds" }, 0] },
-            { $sum: "$_reviewRefunds.amount" },
-            { $cond: [{ $eq: ["$payment.refundStatus", "pending_review"] }, "$grandTotal", 0] },
-          ],
-        },
+        _reservedForThisSub: { $sum: { $map: {
+          input: "$_activeRefunds", as: "refund",
+          in: { $sum: { $map: {
+            input: { $filter: { input: { $ifNull: ["$refund.sellerAllocations", []] }, as: "allocation", cond: { $eq: ["$allocation.subOrder", "$_id"] } } },
+            as: "allocation", in: "$allocation.amount",
+          } } },
+        } } },
       } },
-      { $group: { _id: null, amount: { $sum: "$_reviewAmount" }, count: { $sum: 1 } } },
+      { $addFields: {
+        _remaining: { $max: [0, { $subtract: ["$subtotal", { $add: [{ $ifNull: ["$refundedSubtotal", 0] }, "$_reservedForThisSub"] }] }] },
+      } },
+      { $match: { _remaining: { $gt: 0 } } },
+      { $group: { _id: null, amount: { $sum: "$_remaining" }, count: { $sum: 1 } } },
     ]),
     SubOrder.aggregate([
       { $match: { payoutStatus: { $in: ["eligible", "held", "queued", "paid"] } } },
@@ -109,7 +113,13 @@ exports.listPaymentOversight = asyncHandler(async (req, res) => {
   for (const sub of subOrders) {
     const key = String(sub.order);
     if (!subsByOrder.has(key)) subsByOrder.set(key, []);
+    const parentOrder = orders.find((item) => String(item._id) === key);
+    const activeRefunds = (parentOrder?.refunds || []).filter((refund) => ["pending", "processing", "needs_attention", "pending_review"].includes(refund.status));
+    const reservedForSub = activeRefunds.reduce((sum, refund) => sum + (refund.sellerAllocations || [])
+      .filter((allocation) => String(allocation.subOrder) === String(sub._id))
+      .reduce((inner, allocation) => inner + Number(allocation.amount || 0), 0), 0);
     subsByOrder.get(key).push({
+      subOrderId: String(sub._id),
       store: sub.store?.name || "Store",
       seller: sub.seller?.name || "Seller",
       sellerEmail: sub.seller?.email || "",
@@ -117,6 +127,8 @@ exports.listPaymentOversight = asyncHandler(async (req, res) => {
       platformFee: sub.platformFee || 0,
       sellerAmount: sub.sellerAmount || 0,
       refundedSubtotal: Number(sub.refundedSubtotal || 0),
+      refundableAmount: Math.max(0, Math.round((Number(sub.subtotal || 0) - Number(sub.refundedSubtotal || 0) - reservedForSub) * 100) / 100),
+      reservedRefundAmount: Math.round(reservedForSub * 100) / 100,
       refundedSellerAmount: Number(sub.refundedSellerAmount || 0),
       refundedPlatformFee: Number(sub.refundedPlatformFee || 0),
       sellerNetAfterRefunds: Math.max(0, Number(sub.sellerAmount || 0) - Number(sub.refundedSellerAmount || 0)),
