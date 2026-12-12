@@ -186,6 +186,29 @@ async function fetchTransferRecipient(recipientCode) {
   return requestPaystack(`/transferrecipient/${encodeURIComponent(recipientCode)}`);
 }
 
+
+async function initiateSellerTransfer({ amount, recipientCode, reference, reason }) {
+  if (!Number.isSafeInteger(amount) || amount < 1) throw new Error("Transfer amount must be a positive integer in pesewas.");
+  if (typeof recipientCode !== "string" || !/^RCP_[A-Za-z0-9]+$/.test(recipientCode)) throw new Error("A valid Paystack recipient code is required.");
+  if (typeof reference !== "string" || !/^lumora-[a-z0-9_-]{16,45}$/.test(reference)) throw new Error("A valid stable transfer reference is required.");
+  return requestPaystack("/transfer", {
+    method: "POST",
+    body: {
+      source: "balance",
+      amount,
+      recipient: recipientCode,
+      reference,
+      reason: String(reason || "LUMORA seller settlement").slice(0, 100),
+      currency: "GHS",
+    },
+  });
+}
+
+async function verifySellerTransfer(reference) {
+  if (typeof reference !== "string" || !/^lumora-[a-z0-9_-]{16,45}$/.test(reference)) throw new Error("A valid transfer reference is required.");
+  return requestPaystack(`/transfer/verify/${encodeURIComponent(reference)}`);
+}
+
 async function verifyPayment(reference) {
   if (typeof reference !== "string" || reference.length < 10 || reference.length > 100) {
     throw new Error("Invalid payment reference.");
@@ -204,4 +227,4 @@ function verifyWebhookSignature(rawBody, headers = {}) {
   return received.length === expected.length && crypto.timingSafeEqual(expected, received);
 }
 
-module.exports = { createReference, startPayment, verifyPayment, createRefund, retryRefund, listRefundBanks, resolveBankAccount, fetchRefundByReference, fetchRefundById, verifyWebhookSignature, listPayoutProviders, createTransferRecipient, listTransferRecipients, fetchTransferRecipient };
+module.exports = { createReference, startPayment, verifyPayment, createRefund, retryRefund, listRefundBanks, resolveBankAccount, fetchRefundByReference, fetchRefundById, verifyWebhookSignature, listPayoutProviders, createTransferRecipient, listTransferRecipients, fetchTransferRecipient, initiateSellerTransfer, verifySellerTransfer };
