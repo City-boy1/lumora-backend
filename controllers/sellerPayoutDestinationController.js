@@ -9,6 +9,7 @@ const mask = (doc) => ({
   providerName: doc.providerName,
   accountLast4: doc.accountLast4,
   status: doc.status,
+  recipientRegistrationStatus: doc.recipientRegistrationStatus || "not_started",
   manualReviewStatus: doc.manualReviewStatus || "not_reviewed",
   verificationMethod: doc.verificationMethod || null,
   providerVerifiedAt: doc.providerVerifiedAt || null,
@@ -29,7 +30,7 @@ exports.listMyPayoutProviders = async (req, res) => {
 exports.registerMyMobileMoneyRecipient = async (req, res) => {
   const destination = await SellerPayoutDestination.findOne({ seller: req.user.id })
     .select("+accountNameEncrypted +accountNumberEncrypted +paystackRecipientCode");
-  if (!destination || destination.method !== "mobile_money") return res.status(404).json({ message: "Save a Mobile Money destination first." });
+  if (!destination || destination.method !== "mobile_money" || destination.status === "rejected") return res.status(404).json({ message: "Save an active Mobile Money destination first." });
   if (destination.recipientRegistrationStatus === "created" && destination.paystackRecipientCode) {
     return res.json({ message: "Your Paystack recipient is already registered. Ownership is not independently verified, so manual review is still required.", destination: mask(destination) });
   }
@@ -40,7 +41,7 @@ exports.registerMyMobileMoneyRecipient = async (req, res) => {
   const normalized = number.startsWith("+233") ? `0${number.slice(4)}` : number;
   if (!/^0\d{9}$/.test(normalized)) return res.status(400).json({ message: "Enter a Ghanaian Mobile Money number in 0XXXXXXXXX or +233XXXXXXXXX format." });
   const claim = await SellerPayoutDestination.updateOne({
-    _id: destination._id, recipientRegistrationStatus: "not_started",
+    _id: destination._id, status: "pending_verification", recipientRegistrationStatus: "not_started",
     paystackRecipientCode: { $in: ["", null] },
   }, { $set: { recipientRegistrationStatus: "creating", recipientRegistrationStartedAt: new Date(), providerCode: provider.code } });
   if (claim.modifiedCount !== 1) return res.status(409).json({ message: "Recipient registration is already in progress or needs review. Contact support before retrying." });
