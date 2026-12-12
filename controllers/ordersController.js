@@ -158,7 +158,20 @@ function shapeOrder(o, subs) {
       deliveryAmount: Number(refund.deliveryAmount || 0),
     })),
     status: deriveStatus(subs),
-    subOrders: subs.map(shapeSub),
+    subOrders: subs.map((sub) => ({
+      ...shapeSub(sub),
+      refundRecords: (o.refunds || []).filter((refund) =>
+        (refund.sellerAllocations || []).some((allocation) => String(allocation.subOrder) === String(sub._id))
+      ).map((refund) => ({
+        reference: refund.reference,
+        amount: Number(refund.amount || 0),
+        status: refund.status,
+        reason: refund.reason || "",
+        initiatedAt: refund.initiatedAt || null,
+        processedAt: refund.processedAt || null,
+        sellerAmount: (refund.sellerAllocations || []).filter((allocation) => String(allocation.subOrder) === String(sub._id)).reduce((sum, allocation) => sum + Number(allocation.amount || 0), 0),
+      })),
+    })),
   };
 }
 
