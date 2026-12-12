@@ -80,6 +80,8 @@ async function markPaid(reference, verified) {
   if (updated && subs.some((sub) => sub.status !== "cancelled")) {
     const freshSubs = await SubOrder.find({ order: order._id, status: { $ne: "cancelled" } }).lean();
     await notifyOrderPlaced({ order: current, subOrders: freshSubs, buyerId: order.buyer });
+    const { notifyFinance } = require("../utils/financeNotify");
+    for (const sub of freshSubs) await notifyFinance({ subOrderId: sub._id, stage: "payment_confirmed" });
   }
   return current;
 }
