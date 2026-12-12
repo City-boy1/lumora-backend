@@ -24,24 +24,10 @@ const slugify = (s) =>
 
 const cleanName = (raw) => (typeof raw === "string" ? raw.trim().replace(/\s+/g, " ") : "");
 
-const cleanImageUrl = (raw) => {
-  if (raw === undefined) return undefined;
-  if (raw === null || raw === "") return "";
-  if (typeof raw !== "string" || raw.trim().length > 2000) return null;
-  try {
-    const parsed = new URL(raw.trim());
-    return ["http:", "https:"].includes(parsed.protocol) ? parsed.toString() : null;
-  } catch { return null; }
-};
-
 const resolveCategoryImage = async (req, previous = "") => {
-  if (req.categoryImage) {
-    const { buffer, type, name } = req.categoryImage;
-    return saveFile({ folder: "categories", name, buffer, type });
-  }
-  const supplied = cleanImageUrl(req.body?.imageUrl);
-  if (supplied === null) throw Object.assign(new Error("Enter a valid public image URL beginning with https:// or http://."), { statusCode: 400 });
-  return supplied === undefined ? previous : supplied;
+  if (!req.categoryImage) return previous;
+  const { buffer, type, name } = req.categoryImage;
+  return saveFile({ folder: "categories", name, buffer, type });
 };
 
 
