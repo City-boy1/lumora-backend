@@ -9,13 +9,13 @@ exports.listPayoutDestinationsForReview = asyncHandler(async (req, res) => {
   const page = parsePage(req.query.page);
   const status = oneOf(req.query.status, ["all", "pending_verification", "verified", "rejected", "manual_review_approved", "manual_review_rejected", "name_mismatch", "needs_review"], "status") || "pending_verification";
   const limit = 20;
-  const filter = status === "manual_review_approved"
-    ? { manualReviewStatus: "approved" }
-    : status === "manual_review_rejected"
-      ? { manualReviewStatus: "rejected" }
-      : status === "pending_verification"
-        ? { status: { $in: ["pending_verification", "verified"] }, manualReviewStatus: { $ne: "approved" } }
-        : { status };
+  const filter = status === "all" ? {}
+    : status === "name_mismatch" ? { ownershipMatchStatus: "mismatch" }
+    : status === "needs_review" ? { recipientRegistrationStatus: "needs_review" }
+    : status === "manual_review_approved" ? { manualReviewStatus: "approved" }
+    : status === "manual_review_rejected" ? { manualReviewStatus: "rejected" }
+    : status === "pending_verification" ? { status: "pending_verification" }
+    : { status };
   const [rows, total] = await Promise.all([
     SellerPayoutDestination.find(filter)
       .sort({ updatedBySellerAt: 1, _id: 1 })
