@@ -66,7 +66,7 @@ const row = (s, order, buyer, dispute) => ({
   })),
   subtotal: s.subtotal,
   finance: {
-    commissionRateBps: Number(order?.payment?.commissionBps ?? 1500),
+    commissionRateBps: Number(order?.payment?.commissionBps ?? (Number(s.platformFee || 0) && Number(s.subtotal || 0) ? Math.round(Number(s.platformFee) / Number(s.subtotal) * 10000) : 1500)),
     platformFee: Number(s.platformFee || 0),
     sellerAmount: Number(s.sellerAmount || 0),
     refundedSubtotal: Number(s.refundedSubtotal || 0),
