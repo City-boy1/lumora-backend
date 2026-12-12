@@ -5,7 +5,12 @@ const Dispute = require("../models/dispute");
 const SellerPayoutDestination = require("../models/sellerPayoutDestination");
 const { initiateSellerTransfer, verifySellerTransfer } = require("./paymentService");
 
-const ENABLED = () => process.env.PAYSTACK_AUTOMATED_PAYOUTS_ENABLED === "true";
+const ENABLED = () => {
+  if (process.env.PAYSTACK_AUTOMATED_PAYOUTS_ENABLED !== "true") return false;
+  const key = process.env.PAYSTACK_SECRET_KEY || "";
+  const mode = process.env.PAYSTACK_AUTOMATED_PAYOUTS_MODE;
+  return (mode === "test" && key.startsWith("sk_test_")) || (mode === "live" && key.startsWith("sk_live_"));
+};
 
 function minorUnits(amount) {
   const value = Math.round(Number(amount) * 100);
@@ -83,6 +88,10 @@ async function initiateEligibleSellerPayout(subOrderId) {
         ...(next === "failed" ? { payoutStatus: "eligible", payoutTransferFailureReason: String(result?.reason || "Paystack reported transfer failure.").slice(0, 300) } : {}),
       } }
     );
+    const { notifyFinance } = require("../utils/financeNotify");
+    if (next === "success") await notifyFinance({ subOrderId: claim._id, stage: "payout_success" });
+    else if (next === "failed") await notifyFinance({ subOrderId: claim._id, stage: "payout_failed", reason: result?.reason || "" });
+    else await notifyFinance({ subOrderId: claim._id, stage: "payout_processing" });
     return { initiated: true, reference, status: next };
   } catch (error) {
     // Request may have reached Paystack despite a timeout. Leave the payout
@@ -95,6 +104,8 @@ async function initiateEligibleSellerPayout(subOrderId) {
         payoutTransferFailureReason: "Paystack response was uncertain. Reconcile this exact reference before retrying.",
       } }
     );
+    const { notifyFinance } = require("../utils/financeNotify");
+    await notifyFinance({ subOrderId: claim._id, stage: "payout_failed", reason: "Transfer response was uncertain; admin reconciliation is required." });
     return { initiated: false, needsReview: true, reference };
   }
 }
@@ -110,12 +121,16 @@ async function reconcileSellerPayout(subOrderId) {
     await SubOrder.updateOne({ _id: subOrderId, payoutTransferReference: sub.payoutTransferReference }, {
       $set: { payoutTransferStatus: "success", payoutStatus: "paid", payoutPaidAt: new Date(), payoutTransferUpdatedAt: new Date(), payoutTransferFailureReason: "" },
     });
+    const { notifyFinance } = require("../utils/financeNotify");
+    if (sub.payoutTransferStatus !== "success") await notifyFinance({ subOrderId, stage: "payout_success" });
     return { reconciled: true, status: "success" };
   }
   if (["failed", "reversed"].includes(status)) {
     await SubOrder.updateOne({ _id: subOrderId, payoutTransferReference: sub.payoutTransferReference }, {
       $set: { payoutTransferStatus: "failed", payoutStatus: "eligible", payoutTransferUpdatedAt: new Date(), payoutTransferFailureReason: String(transfer?.reason || status).slice(0, 300) },
     });
+    const { notifyFinance } = require("../utils/financeNotify");
+    if (sub.payoutTransferStatus !== "failed") await notifyFinance({ subOrderId, stage: "payout_failed", reason: transfer?.reason || status });
     return { reconciled: true, status: "failed" };
   }
   await SubOrder.updateOne({ _id: subOrderId, payoutTransferReference: sub.payoutTransferReference }, {
