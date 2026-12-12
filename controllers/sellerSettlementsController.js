@@ -18,7 +18,7 @@ exports.listMySettlements = asyncHandler(async (req, res) => {
       .sort({ createdAt: -1, _id: -1 })
       .skip((page - 1) * limit)
       .limit(limit)
-      .select("order createdAt subtotal sellerAmount platformFee refundedSubtotal refundedSellerAmount refundedPlatformFee payoutStatus payoutTransferReference payoutPaidAt status deliveredAt receivedAt receivedBy autoReceivedAt")
+      .select("order createdAt subtotal sellerAmount platformFee refundedSubtotal refundedSellerAmount refundedPlatformFee payoutStatus payoutTransferReference payoutTransferStatus payoutTransferFailureReason payoutPaidAt status deliveredAt receivedAt receivedBy autoReceivedAt")
       .populate({ path: "order", select: "orderNumber payment.status payment.refundStatus payment.commissionBps" })
       .lean(),
     SubOrder.countDocuments(filter),
@@ -64,6 +64,8 @@ exports.listMySettlements = asyncHandler(async (req, res) => {
       autoReceivedAt: s.autoReceivedAt || null,
       payoutPaidAt: s.payoutPaidAt || null,
       transferReference: s.payoutTransferReference || "",
+      transferStatus: s.payoutTransferStatus || "not_started",
+      transferFailureReason: s.payoutTransferFailureReason || "",
     })),
     pagination: { page, limit, total, pages: Math.max(1, Math.ceil(total / limit)) },
   });
