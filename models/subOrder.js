@@ -58,6 +58,9 @@ const subOrderSchema = new Schema(
     autoReceivedAt: { type: Date, default: null },
     sellerAmount: { type: Number, default: 0, min: 0 },
     platformFee: { type: Number, default: 0, min: 0 },
+    refundedSubtotal: { type: Number, default: 0, min: 0 },
+    refundedSellerAmount: { type: Number, default: 0, min: 0 },
+    refundedPlatformFee: { type: Number, default: 0, min: 0 },
     payoutStatus: {
       type: String,
       enum: ["not_ready", "eligible", "queued", "paid", "held"],
