@@ -1,4 +1,5 @@
 const SellerPayoutDestination = require("../models/sellerPayoutDestination");
+const User = require("../models/user");
 const { encrypt, decrypt } = require("../services/payoutDestinationCrypto");
 const { listPayoutProviders, resolveBankAccount, createTransferRecipient } = require("../services/paymentService");
 const { logAudit } = require("../utils/audit");
@@ -93,7 +94,7 @@ async function verifyAndRegisterDestination(req, res) {
       status: "pending_verification",
       manualReviewStatus: "not_reviewed",
       ownershipMatchStatus: "mismatch",
-      verificationFailureReason: "The name registered to this account does not match the name entered. Check the account number, network or bank and correct the details.",
+      verificationFailureReason: "The name registered to this account does not match your LUMORA profile name. Update your profile name or use an account registered in your name.",
     } });
     await logAudit(req, {
       action: "seller_payout_name_mismatch",
@@ -105,7 +106,7 @@ async function verifyAndRegisterDestination(req, res) {
     });
     return res.status(422).json({
       code: "PAYOUT_ACCOUNT_NAME_MISMATCH",
-      message: "The name registered to this account does not match. Please check the account number and network, or enter the exact name registered to the account.",
+      message: "The account name does not match your LUMORA profile name. Please check the number, or update your profile name if it is not your legal name.",
       resolvedAccountName: resolvedName,
       accountLast4: destination.accountLast4,
     });
@@ -194,13 +195,16 @@ exports.saveMyPayoutDestination = async (req, res) => {
   const accountName = clean(req.body?.accountName, 100);
   const accountNumber = clean(req.body?.accountNumber, 30).replace(/[\s-]/g, "");
   if (!["bank", "mobile_money"].includes(method)) return res.status(400).json({ message: "Choose bank or Mobile Money." });
-  if (providerName.length < 2 || accountName.length < 2) return res.status(400).json({ message: "Enter the provider and account holder name." });
+  if (providerName.length < 2) return res.status(400).json({ message: "Choose a bank or Mobile Money network." });
+  const sellerProfile = await User.findById(req.user.id).select("name").lean();
+  const profileName = String(sellerProfile?.name || "").trim();
+  if (profileName.length < 2) return res.status(409).json({ message: "Add your full name to your LUMORA profile before setting up payouts." });
   if (method === "bank" && !/^\d{6,20}$/.test(accountNumber)) return res.status(400).json({ message: "Enter a valid bank account number." });
   if (method === "mobile_money" && !/^\+?\d{9,15}$/.test(accountNumber)) return res.status(400).json({ message: "Enter a valid Mobile Money number, including country code where needed." });
 
   try {
     const payload = {
-      method, providerName, accountNameEncrypted: encrypt(accountName),
+      method, providerName, accountNameEncrypted: encrypt(profileName),
       accountNumberEncrypted: encrypt(accountNumber),
       accountLast4: accountNumber.slice(-4),
       status: "pending_verification", recipientRegistrationStatus: "not_started", recipientRegistrationStartedAt: null, manualReviewStatus: "not_reviewed", verificationMethod: null, reviewedBy: null, reviewedAt: null, reviewReason: "", providerVerifiedAt: null, updatedBySellerAt: new Date(),
