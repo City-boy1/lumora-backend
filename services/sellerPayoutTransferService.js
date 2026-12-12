@@ -76,7 +76,10 @@ async function initiateEligibleSellerPayout(subOrderId) {
       : ["failed", "reversed"].includes(status) ? "failed" : "processing";
     if (next === "success") {
       const verified = await verifySellerTransfer(reference);
-      next = ["success", "successful"].includes(String(verified?.status || "").toLowerCase()) ? "success" : "processing";
+      const verifiedSuccess = ["success", "successful"].includes(String(verified?.status || "").toLowerCase());
+      next = verifiedSuccess
+        ? (process.env.PAYSTACK_AUTOMATED_PAYOUTS_MODE === "test" ? "test_success" : "success")
+        : "processing";
     }
     await SubOrder.updateOne(
       { _id: claim._id, payoutTransferReference: reference, payoutTransferStatus: "initiating" },
@@ -85,11 +88,13 @@ async function initiateEligibleSellerPayout(subOrderId) {
         payoutTransferProviderId: result?.transfer_code || (result?.id != null ? String(result.id) : ""),
         payoutTransferUpdatedAt: new Date(),
         ...(next === "success" ? { payoutStatus: "paid", payoutPaidAt: new Date(), payoutNote: "Confirmed by Paystack transfer response." } : {}),
+        ...(next === "test_success" ? { payoutStatus: "test_completed", payoutNote: "Paystack test transfer succeeded. No real money was transferred." } : {}),
         ...(next === "failed" ? { payoutStatus: "eligible", payoutTransferFailureReason: String(result?.reason || "Paystack reported transfer failure.").slice(0, 300) } : {}),
       } }
     );
     const { notifyFinance } = require("../utils/financeNotify");
     if (next === "success") await notifyFinance({ subOrderId: claim._id, stage: "payout_success" });
+    else if (next === "test_success") await notifyFinance({ subOrderId: claim._id, stage: "payout_test_success" });
     else if (next === "failed") await notifyFinance({ subOrderId: claim._id, stage: "payout_failed", reason: result?.reason || "" });
     else await notifyFinance({ subOrderId: claim._id, stage: "payout_processing" });
     return { initiated: true, reference, status: next };
@@ -118,11 +123,19 @@ async function reconcileSellerPayout(subOrderId) {
   const transfer = await verifySellerTransfer(sub.payoutTransferReference);
   const status = String(transfer?.status || "").toLowerCase();
   if (["success", "successful"].includes(status)) {
+    const testMode = process.env.PAYSTACK_AUTOMATED_PAYOUTS_MODE === "test";
     await SubOrder.updateOne({ _id: subOrderId, payoutTransferReference: sub.payoutTransferReference }, {
-      $set: { payoutTransferStatus: "success", payoutStatus: "paid", payoutPaidAt: new Date(), payoutTransferUpdatedAt: new Date(), payoutTransferFailureReason: "" },
+      $set: {
+        payoutTransferStatus: testMode ? "test_success" : "success",
+        payoutStatus: testMode ? "test_completed" : "paid",
+        ...(testMode ? {} : { payoutPaidAt: new Date() }),
+        payoutTransferUpdatedAt: new Date(),
+        payoutTransferFailureReason: "",
+        ...(testMode ? { payoutNote: "Paystack test transfer succeeded. No real money was transferred." } : {}),
+      },
     });
     const { notifyFinance } = require("../utils/financeNotify");
-    if (sub.payoutTransferStatus !== "success") await notifyFinance({ subOrderId, stage: "payout_success" });
+    if (sub.payoutTransferStatus !== (testMode ? "test_success" : "success")) await notifyFinance({ subOrderId, stage: testMode ? "payout_test_success" : "payout_success" });
     return { reconciled: true, status: "success" };
   }
   if (["failed", "reversed"].includes(status)) {
