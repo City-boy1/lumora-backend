@@ -68,7 +68,7 @@ async function markPaid(reference, verified) {
       : sub.status !== "cancelled" &&
         sub.status === "delivered" &&
         sub.receivedAt &&
-        ["none", "failed"].includes(current.payment?.refundStatus || "none")
+        ["none", "failed", "partially_refunded"].includes(current.payment?.refundStatus || "none")
         ? "eligible"
         : "held";
 
