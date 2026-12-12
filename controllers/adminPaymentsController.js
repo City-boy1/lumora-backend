@@ -24,7 +24,7 @@ function allocateCents(totalCents, rows) {
 
 function buildRefundAllocation({ order, subs, amount }) {
   const cents = Math.round(Number(amount) * 100);
-  const alreadyProductRefunded = (order.refunds || []).reduce((sum, refund) =>
+  const alreadyProductRefunded = (order.refunds || []).filter((refund) => refund.status === "processed").reduce((sum, refund) =>
     sum + (refund.sellerAllocations || []).reduce((inner, allocation) => inner + Math.round(Number(allocation.amount || 0) * 100), 0), 0);
   const remainingProductCents = Math.max(0, Math.round(Number(order.itemsTotal || 0) * 100) - alreadyProductRefunded);
   const productCents = Math.min(cents, remainingProductCents);
@@ -115,7 +115,7 @@ exports.listPaymentOversight = asyncHandler(async (req, res) => {
       { $match: { payoutStatus: { $in: ["eligible", "held", "queued", "paid"] } } },
       { $group: {
         _id: "$payoutStatus",
-        amount: { $sum: "$sellerAmount" },
+        amount: { $sum: { $max: [0, { $subtract: ["$sellerAmount", { $ifNull: ["$refundedSellerAmount", 0] }] }] } },
         count: { $sum: 1 },
       } },
     ]),
@@ -249,7 +249,11 @@ exports.listSellerPayouts = asyncHandler(async (req, res) => {
         store: row.store?.name || "Store",
         subtotal: row.subtotal || 0,
         platformFee: row.platformFee || 0,
-        sellerAmount: row.sellerAmount || 0,
+        sellerAmount: Math.max(0, Number(row.sellerAmount || 0) - Number(row.refundedSellerAmount || 0)),
+        originalSellerAmount: Number(row.sellerAmount || 0),
+        refundedSellerAmount: Number(row.refundedSellerAmount || 0),
+        refundedSubtotal: Number(row.refundedSubtotal || 0),
+        refundedPlatformFee: Number(row.refundedPlatformFee || 0),
         payoutStatus: row.payoutStatus,
         orderStatus: row.status,
         receivedAt: row.receivedAt || null,
@@ -274,7 +278,7 @@ exports.queueSellerPayout = asyncHandler(async (req, res) => {
   const order = await ShopOrder.findById(sub.order).select("orderNumber payment.status payment.refundStatus").lean();
   if (!order) throw new HttpError(404, "Parent order not found");
   if (sub.payoutStatus !== "eligible" || sub.status !== "delivered" || !sub.receivedAt ||
-      order.payment?.status !== "paid" || !["none", "failed"].includes(order.payment?.refundStatus) ||
+      order.payment?.status !== "paid" || !["none", "failed", "partially_refunded"].includes(order.payment?.refundStatus) ||
       await Dispute.exists({ subOrder: id, status: "open" })) {
     throw new HttpError(409, "This seller payout is not eligible to be queued. Check delivery, payment, refund and dispute status.");
   }
@@ -287,7 +291,7 @@ exports.queueSellerPayout = asyncHandler(async (req, res) => {
   await logAudit(req, {
     action: "seller_payout_queued", targetType: "subOrder", targetId: id,
     targetLabel: `Order ${order.orderNumber}`,
-    meta: { seller: String(sub.seller), subtotal: sub.subtotal, platformFee: sub.platformFee, sellerAmount: sub.sellerAmount },
+    meta: { seller: String(sub.seller), subtotal: sub.subtotal, platformFee: sub.platformFee, sellerAmount: Math.max(0, Number(sub.sellerAmount || 0) - Number(sub.refundedSellerAmount || 0)), refundedSellerAmount: Number(sub.refundedSellerAmount || 0) },
   });
   res.json({ ok: true, payoutStatus: updated.payoutStatus });
 });
@@ -302,7 +306,7 @@ exports.recordSellerPayoutPaid = asyncHandler(async (req, res) => {
   if (!sub) throw new HttpError(404, "Seller order not found");
   if (sub.payoutStatus !== "queued") throw new HttpError(409, "Only a queued payout can be marked paid.");
   const order = await ShopOrder.findById(sub.order).select("orderNumber payment.status payment.refundStatus").lean();
-  if (!order || order.payment?.status !== "paid" || !["none", "failed"].includes(order.payment?.refundStatus) ||
+  if (!order || order.payment?.status !== "paid" || !["none", "failed", "partially_refunded"].includes(order.payment?.refundStatus) ||
       sub.status !== "delivered" || !sub.receivedAt ||
       await Dispute.exists({ subOrder: id, status: "open" })) {
     throw new HttpError(409, "This payout is blocked by payment, refund, delivery or dispute status.");
@@ -318,7 +322,7 @@ exports.recordSellerPayoutPaid = asyncHandler(async (req, res) => {
     action: "seller_payout_paid", targetType: "subOrder", targetId: id,
     targetLabel: `Order ${order.orderNumber}`,
     reason: note,
-    meta: { seller: String(sub.seller), sellerAmount: sub.sellerAmount, transferReference, paidAt: now },
+    meta: { seller: String(sub.seller), sellerAmount: Math.max(0, Number(sub.sellerAmount || 0) - Number(sub.refundedSellerAmount || 0)), refundedSellerAmount: Number(sub.refundedSellerAmount || 0), transferReference, paidAt: now },
   });
   res.json({ ok: true, payoutStatus: updated.payoutStatus, transferReference, paidAt: now });
 });
