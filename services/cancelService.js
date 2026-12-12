@@ -1,51 +1,75 @@
+const mongoose = require("mongoose");
 const Product = require("../models/product");
 const ShopOrder = require("../models/shopOrder");
 const SubOrder = require("../models/subOrder");
 
-const quiet = (p) => Promise.resolve(p).catch((e) => console.error(e));
-
-// The ONE place a sub-order becomes cancelled.
-// `filter` must include the status the order has to be in right now, so only one
-// caller can win. Returns the cancelled sub-order, or null if someone else got there first.
+// Cancellation and inventory restoration are one MongoDB transaction.
+// If any product/variant cannot be restored, the entire cancellation rolls back.
+// The transaction also prevents duplicate stock restoration when jobs/webhooks race.
 async function cancelSubOrder({ filter, role, actorId, reason, sellerFault = false, extraSet = {} }) {
-  const set = { status: "cancelled", cancelReason: reason, cancelledByRole: role, sellerFault, ...extraSet };
-  if (actorId) set.cancelledBy = actorId;
+  const session = await mongoose.startSession();
+  let cancelled = null;
 
-  const entry = { status: "cancelled", at: new Date(), note: reason };
-  if (actorId) entry.by = actorId;
+  try {
+    await session.withTransaction(async () => {
+      const set = {
+        status: "cancelled",
+        cancelReason: reason,
+        cancelledByRole: role,
+        sellerFault,
+        stockReleasedAt: new Date(),
+        ...extraSet,
+      };
+      if (actorId) set.cancelledBy = actorId;
 
-  const sub = await SubOrder.findOneAndUpdate(
-    filter,
-    { $set: set, $push: { timeline: entry } },
-    { returnDocument: "after" }
-  ).lean();
-  if (!sub) return null;
+      const entry = { status: "cancelled", at: new Date(), note: reason };
+      if (actorId) entry.by = actorId;
 
-  // Stock goes back exactly once (only the winner of the update above gets here)
-  for (const it of sub.items || []) {
-    await quiet(
-      Product.updateOne(
-        { _id: it.product, "variants._id": it.variant },
-        { $inc: { "variants.$.stock": it.quantity } }
-      )
-    );
+      const sub = await SubOrder.findOneAndUpdate(
+        filter,
+        { $set: set, $push: { timeline: entry } },
+        { returnDocument: "after", session }
+      ).lean();
+      if (!sub) return;
+
+      for (const item of sub.items || []) {
+        if (!item.product || !item.variant || !Number.isSafeInteger(Number(item.quantity)) || Number(item.quantity) < 1) {
+          throw new Error("Cannot safely restore stock: cancelled order contains an incomplete inventory reference.");
+        }
+        const restored = await Product.updateOne(
+          { _id: item.product, "variants._id": item.variant },
+          { $inc: { "variants.$.stock": Number(item.quantity) } },
+          { session }
+        );
+        if (restored.matchedCount !== 1 || restored.modifiedCount !== 1) {
+          throw new Error("Cannot safely restore stock for a cancelled order item. Inventory restoration was rolled back.");
+        }
+      }
+
+      const all = await SubOrder.find({ order: sub.order }).select("status").session(session).lean();
+      const order = await ShopOrder.findById(sub.order).select("payment.status").session(session).lean();
+
+      if (order?.payment?.status === "pending" && all.every((row) => row.status === "cancelled")) {
+        await ShopOrder.updateOne(
+          { _id: sub.order, "payment.status": "pending" },
+          { $set: { "payment.status": "cancelled" } },
+          { session }
+        );
+      } else if (order?.payment?.status === "paid") {
+        await ShopOrder.updateOne(
+          { _id: sub.order, "payment.status": "paid" },
+          { $set: { "payment.refundStatus": "pending_review" } },
+          { session }
+        );
+      }
+
+      cancelled = sub;
+    });
+  } finally {
+    await session.endSession();
   }
 
-  // Never claim a refund was sent. Paid cancellations require a real provider refund workflow.
-  const all = await SubOrder.find({ order: sub.order }).select("status").lean();
-  const order = await ShopOrder.findById(sub.order).select("payment.status").lean();
-  if (order?.payment?.status === "pending" && all.every((s) => s.status === "cancelled")) {
-    await quiet(ShopOrder.updateOne(
-      { _id: sub.order, "payment.status": "pending" },
-      { $set: { "payment.status": "cancelled" } }
-    ));
-  } else if (order?.payment?.status === "paid") {
-    await quiet(ShopOrder.updateOne(
-      { _id: sub.order, "payment.status": "paid" },
-      { $set: { "payment.refundStatus": "pending_review" } }
-    ));
-  }
-  return sub;
+  return cancelled;
 }
 
 module.exports = { cancelSubOrder };
