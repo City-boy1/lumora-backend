@@ -69,16 +69,12 @@ const approveProduct = async (req, res) => {
     const owner = await ProductOwner.findById(productOwner.createdBy).select("role").lean();
     const payoutDestination = owner?.role === "seller"
       ? await require("../models/sellerPayoutDestination").findOne({ seller: productOwner.createdBy })
-        .select("status manualReviewStatus ownershipMatchStatus identityVerifiedAt recipientRegistrationStatus paystackRecipientCode providerVerifiedAt").lean()
+        .select("status sellerConfirmedAt").lean()
       : null;
-    if (owner?.role === "seller" && (!payoutDestination || payoutDestination.status !== "verified" ||
-        payoutDestination.manualReviewStatus !== "approved" ||
-        payoutDestination.ownershipMatchStatus !== "matched" ||
-        !payoutDestination.identityVerifiedAt || !payoutDestination.providerVerifiedAt ||
-        payoutDestination.recipientRegistrationStatus !== "created" || !payoutDestination.paystackRecipientCode)) {
+    if (owner?.role === "seller" && (!payoutDestination || payoutDestination.status !== "confirmed" || !payoutDestination.sellerConfirmedAt)) {
       return res.status(409).json({
-        code: "SELLER_PAYOUT_VERIFICATION_REQUIRED",
-        message: "This seller's payout account has not been verified yet. Ask the seller to complete payout setup before publishing this product.",
+        code: "SELLER_PAYOUT_SETUP_REQUIRED",
+        message: "The seller has submitted this product, but must add and confirm payout details before it can be approved and go live.",
       });
     }
 
