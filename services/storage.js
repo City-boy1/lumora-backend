@@ -31,7 +31,7 @@ function checkStorageEnv() {
     console.error('STORAGE_DRIVER must be "local" or "r2"');
     process.exit(1);
   }
-  const need = ["R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET"];
+  const need = ["R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET", "R2_PUBLIC_URL"];
   const missing = need.filter((k) => !process.env[k]);
   if (missing.length) {
     console.error("Cannot start. Missing for R2: " + missing.join(", "));
@@ -64,6 +64,7 @@ async function saveFile({ folder, name, buffer, type }) {
     await fs.mkdir(path.dirname(full), { recursive: true });
     await fs.writeFile(full, buffer);
   }
+  if (driver === "r2") return `${process.env.R2_PUBLIC_URL.replace(/\\/+$/, "")}/${rel}`;
   return `/${rel}`;
 }
 
