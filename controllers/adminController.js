@@ -173,8 +173,10 @@ const createCategory = async (req, res) => {
     if (!slug) {
       return res.status(400).json({ message: "Category name must contain letters or numbers" });
     }
+    const imageUrl = cleanImageUrl(req.body?.imageUrl);
+    if (imageUrl === null) return res.status(400).json({ message: "Enter a valid public image URL beginning with https:// or http:// (maximum 2,000 characters)." });
 
-    const category = await Category.create({ name, slug });
+    const category = await Category.create({ name, slug, imageUrl });
     await logAudit(req, {
       action: "category_created",
       targetType: "category",
@@ -207,11 +209,13 @@ const updateCategory = async (req, res) => {
     if (!slug) {
       return res.status(400).json({ message: "Category name must contain letters or numbers" });
     }
+    const imageUrl = cleanImageUrl(req.body?.imageUrl);
+    if (imageUrl === null) return res.status(400).json({ message: "Enter a valid public image URL beginning with https:// or http:// (maximum 2,000 characters)." });
 
-    const before = await Category.findById(req.params.id).select("name").lean();
+    const before = await Category.findById(req.params.id).select("name imageUrl").lean();
     const category = await Category.findByIdAndUpdate(
       req.params.id,
-      { name, slug },
+      { name, slug, imageUrl },
       { returnDocument: "after", runValidators: true }
     );
 
@@ -222,7 +226,7 @@ const updateCategory = async (req, res) => {
       targetType: "category",
       targetId: category._id,
       targetLabel: category.name,
-      meta: { from: before?.name || "" },
+      meta: { from: before?.name || "", imageChanged: (before?.imageUrl || "") !== imageUrl },
     });
     return res.status(200).json({ message: "Category updated", category });
   } catch (err) {
