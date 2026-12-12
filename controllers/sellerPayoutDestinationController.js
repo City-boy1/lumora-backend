@@ -13,6 +13,8 @@ const mask = (doc) => ({
   manualReviewStatus: doc.manualReviewStatus || "not_reviewed",
   verificationMethod: doc.verificationMethod || null,
   providerVerifiedAt: doc.providerVerifiedAt || null,
+  ownershipMatchStatus: doc.ownershipMatchStatus || "pending",
+  verificationFailureReason: doc.verificationFailureReason || "",
   updatedAt: doc.updatedAt,
 });
 
@@ -113,13 +115,13 @@ async function verifyAndRegisterDestination(req, res) {
     _id: destination._id,
     updatedBySellerAt: destination.updatedBySellerAt,
     status: { $ne: "rejected" },
-    recipientRegistrationStatus: { $in: ["not_started", "needs_review"] },
+    recipientRegistrationStatus: { $in: ["not_started", "needs_review", "created"] },
   }, { $set: {
     recipientRegistrationStatus: "creating",
     recipientRegistrationStartedAt: new Date(),
     providerCode,
   } });
-  if (claim.modifiedCount !== 1 && !(destination.recipientRegistrationStatus === "created" && destination.paystackRecipientCode)) {
+  if (claim.modifiedCount !== 1) {
     return res.status(409).json({ message: "Verification is already being completed. Refresh the payout status before trying again." });
   }
 
