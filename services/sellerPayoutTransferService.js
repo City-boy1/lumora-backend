@@ -120,4 +120,11 @@ async function reconcileSellerPayout(subOrderId) {
   return { reconciled: true, status: "processing" };
 }
 
-module.exports = { initiateEligibleSellerPayout, reconcileSellerPayout };
+
+async function reconcileSellerPayoutByReference(reference) {
+  const sub = await SubOrder.findOne({ payoutTransferReference: reference }).select("_id").lean();
+  if (!sub) return { reconciled: false, reason: "No LUMORA payout uses this transfer reference." };
+  return reconcileSellerPayout(sub._id);
+}
+
+module.exports = { initiateEligibleSellerPayout, reconcileSellerPayout, reconcileSellerPayoutByReference };
