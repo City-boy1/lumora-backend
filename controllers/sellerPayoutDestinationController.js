@@ -14,6 +14,7 @@ const getNextEditableAt = (doc) => {
 const mask = (doc) => ({
   method: doc.method,
   providerName: doc.providerName,
+  providerCode: doc.providerCode || "",
   accountLast4: doc.accountLast4,
   enteredAccountName: doc.accountNameEncrypted ? decrypt(doc.accountNameEncrypted) : "",
   status: doc.status,
@@ -81,7 +82,6 @@ exports.saveMyPayoutDestination = async (req, res) => {
   const payload = {
     method,
     providerName,
-    providerCode: method === "bank" ? providerCode : "",
     accountNameEncrypted: encrypt(accountName),
     accountNumberEncrypted: encrypt(accountNumber),
     accountLast4: accountNumber.slice(-4),
