@@ -17,7 +17,7 @@ function allocateCents(totalCents, rows) {
   return parts.map((part) => part.cents);
 }
 
-function buildRefundAllocation({ order, subs, amount }) {
+function buildRefundAllocation({ order, subs, amount, targetSubOrderId = null }) {
   const cents = Math.round(Number(amount) * 100);
   if (!Number.isSafeInteger(cents) || cents <= 0) throw new HttpError(400, "Refund amount must be positive.");
   const processedRefunds = (order.refunds || []).filter((refund) => refund.status === "processed");
@@ -31,13 +31,25 @@ function buildRefundAllocation({ order, subs, amount }) {
     throw new HttpError(409, "The refund exceeds the remaining product and delivery balances.");
   }
 
+  const targetSub = targetSubOrderId
+    ? subs.find((sub) => String(sub._id) === String(targetSubOrderId))
+    : null;
+  if (targetSubOrderId && !targetSub) throw new HttpError(404, "The seller order for this refund was not found.");
+  const targetRemainingCents = targetSub
+    ? Math.max(0, Math.round((Number(targetSub.subtotal || 0) - Number(targetSub.refundedSubtotal || 0)) * 100))
+    : remainingProductCents;
+  if (targetSub && cents > targetRemainingCents) {
+    throw new HttpError(409, "The refund exceeds the remaining amount for this cancelled seller order.");
+  }
+
   const productCents = Math.min(cents, remainingProductCents);
-  const deliveryCents = cents - productCents;
-  const weights = subs.map((sub) => ({
+  const deliveryCents = targetSub ? 0 : cents - productCents;
+  const allocationSubs = targetSub ? [targetSub] : subs;
+  const weights = allocationSubs.map((sub) => ({
     weightCents: Math.max(0, Math.round((Number(sub.subtotal || 0) - Number(sub.refundedSubtotal || 0)) * 100)),
   }));
   const sellerProductCents = allocateCents(productCents, weights);
-  const allocations = subs.map((sub, index) => {
+  const allocations = allocationSubs.map((sub, index) => {
     const allocationCents = sellerProductCents[index];
     const remainingSubtotalCents = Math.max(0, Math.round((Number(sub.subtotal || 0) - Number(sub.refundedSubtotal || 0)) * 100));
     const remainingSellerCents = Math.max(0, Math.round((Number(sub.sellerAmount || 0) - Number(sub.refundedSellerAmount || 0)) * 100));
