@@ -123,10 +123,9 @@ async function autoAcceptDelivered() {
 
   for (const sub of candidates) {
     const order = await ShopOrder.findById(sub.order)
-      .select("payment.status payment.refundStatus")
+      .select("payment.status")
       .lean();
     if (order?.payment?.status !== "paid") continue;
-    if (!["none", "failed", "partially_refunded"].includes(order.payment?.refundStatus || "none")) continue;
     if (await Dispute.exists({ subOrder: sub._id, status: "open" })) continue;
 
     const now = new Date();
