@@ -125,7 +125,7 @@ async function autoAcceptDelivered() {
       .select("payment.status payment.refundStatus")
       .lean();
     if (order?.payment?.status !== "paid") continue;
-    if (!["none", "failed"].includes(order.payment?.refundStatus || "none")) continue;
+    if (!["none", "failed", "partially_refunded"].includes(order.payment?.refundStatus || "none")) continue;
     if (await Dispute.exists({ subOrder: sub._id, status: "open" })) continue;
 
     const now = new Date();
