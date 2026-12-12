@@ -30,38 +30,6 @@ async function refreshRefundBlockedPayouts(orderId) {
   }
 }
 
-function buildRefundAllocation({ order, subs, amount }) {
-  const cents = Math.round(Number(amount) * 100);
-  const alreadyProductRefunded = (order.refunds || []).filter((refund) => refund.status === "processed").reduce((sum, refund) =>
-    sum + (refund.sellerAllocations || []).reduce((inner, allocation) => inner + Math.round(Number(allocation.amount || 0) * 100), 0), 0);
-  const remainingProductCents = Math.max(0, Math.round(Number(order.itemsTotal || 0) * 100) - alreadyProductRefunded);
-  const productCents = Math.min(cents, remainingProductCents);
-  const deliveryCents = cents - productCents;
-  const weights = subs.map((sub) => ({
-    weightCents: Math.max(0, Math.round((Number(sub.subtotal || 0) - Number(sub.refundedSubtotal || 0)) * 100)),
-  }));
-  const sellerProductCents = allocateCents(productCents, weights);
-  const allocations = subs.map((sub, index) => {
-    const allocationCents = sellerProductCents[index];
-    const remainingSubtotalCents = Math.max(0, Math.round((Number(sub.subtotal || 0) - Number(sub.refundedSubtotal || 0)) * 100));
-    const remainingSellerCents = Math.max(0, Math.round((Number(sub.sellerAmount || 0) - Number(sub.refundedSellerAmount || 0)) * 100));
-    const remainingFeeCents = Math.max(0, Math.round((Number(sub.platformFee || 0) - Number(sub.refundedPlatformFee || 0)) * 100));
-    const sellerRefundCents = remainingSubtotalCents
-      ? Math.min(remainingSellerCents, Math.round(allocationCents * remainingSellerCents / remainingSubtotalCents))
-      : 0;
-    const feeRefundCents = Math.min(remainingFeeCents, allocationCents - sellerRefundCents);
-    return {
-      subOrder: sub._id,
-      seller: sub.seller,
-      storeName: sub.store?.name || "Store",
-      amount: allocationCents / 100,
-      sellerAmount: sellerRefundCents / 100,
-      platformFee: feeRefundCents / 100,
-    };
-  }).filter((allocation) => allocation.amount > 0);
-  return { sellerAllocations: allocations, deliveryAmount: deliveryCents / 100 };
-}
-
 const PAYMENT_STATUSES = ["pending", "paid", "failed", "cancelled", "refunded"];
 const REFUND_STATUSES = ["none", "pending_review", "processing", "needs_attention", "partially_refunded", "refunded", "failed"];
 
