@@ -9,6 +9,8 @@ const sellerPayoutDestinationSchema = new mongoose.Schema({
   accountLast4: { type: String, required: true },
   providerCode: { type: String, default: "" },
   paystackRecipientCode: { type: String, default: "", select: false },
+  recipientRegistrationStatus: { type: String, enum: ["not_started", "creating", "created", "needs_review"], default: "not_started", index: true },
+  recipientRegistrationStartedAt: { type: Date, default: null },
   providerVerifiedAt: { type: Date, default: null },
   pendingResolvedNameEncrypted: { type: String, default: "", select: false },
   pendingResolvedNumberEncrypted: { type: String, default: "", select: false },
