@@ -9,6 +9,9 @@ const mask = (doc) => ({
   providerName: doc.providerName,
   accountLast4: doc.accountLast4,
   status: doc.status,
+  manualReviewStatus: doc.manualReviewStatus || "not_reviewed",
+  verificationMethod: doc.verificationMethod || null,
+  providerVerifiedAt: doc.providerVerifiedAt || null,
   updatedAt: doc.updatedAt,
 });
 
