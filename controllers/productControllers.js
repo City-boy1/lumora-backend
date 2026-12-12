@@ -30,6 +30,19 @@ const getUserId = (req) => {
 
 const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+const hasVerifiedSellerPayoutDestination = async (sellerId) => {
+  const destination = await require("../models/sellerPayoutDestination")
+    .findOne({ seller: sellerId })
+    .select("status manualReviewStatus ownershipMatchStatus recipientRegistrationStatus paystackRecipientCode")
+    .lean();
+
+  return !!destination &&
+    destination.status === "verified" &&
+    destination.manualReviewStatus === "approved" &&
+    destination.ownershipMatchStatus === "matched" &&
+    destination.recipientRegistrationStatus === "created" &&
+    !!destination.paystackRecipientCode;
+};
 const UPLOADS_DIR = path.join(PROJECT_ROOT, "uploads") + path.sep;
 
 const removeImageFile = (imgUrl) => {
@@ -275,12 +288,7 @@ const createProduct = async (req, res) => {
     const userId = getUserId(req);
     if (!userId) return fail(req, res, 401, "Authentication required");
 
-    const payoutDestination = await require("../models/sellerPayoutDestination").findOne({ seller: userId })
-      .select("status manualReviewStatus ownershipMatchStatus recipientRegistrationStatus paystackRecipientCode")
-      .lean();
-    if (req.user?.role === "seller" && (!payoutDestination || payoutDestination.status !== "verified" ||
-        payoutDestination.manualReviewStatus !== "approved" || payoutDestination.ownershipMatchStatus !== "matched" ||
-        payoutDestination.recipientRegistrationStatus !== "created" || !payoutDestination.paystackRecipientCode)) {
+    if (req.user?.role === "seller" && !(await hasVerifiedSellerPayoutDestination(userId))) {
       return res.status(409).json({
         code: "SELLER_PAYOUT_SETUP_REQUIRED",
         message: "Set up and verify your payout account before publishing your first product. Your shop is saved; you can finish payout setup and return here.",
@@ -340,6 +348,15 @@ const updateProduct = async (req, res) => {
   try {
     const product = await loadManagedProduct(req, res);
     if (!product) return;
+
+    // Editing a product sends it back through approval, so sellers must still
+    // have a verified payout destination before they can republish it.
+    if (req.user?.role === "seller" && !(await hasVerifiedSellerPayoutDestination(getUserId(req)))) {
+      return res.status(409).json({
+        code: "SELLER_PAYOUT_SETUP_REQUIRED",
+        message: "Verify your payout account before updating and resubmitting products for approval.",
+      });
+    }
 
     const { title, description, category } = req.body;
 
