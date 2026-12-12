@@ -18,7 +18,7 @@ const { listAudit } = require("../controllers/auditController");
 const { listPaymentOversight, listSellerPayouts, queueSellerPayout, recordSellerPayoutPaid, returnSellerPayoutToEligible, initiateOrderRefund, retryOrderRefund, listRefundBanks } = require("../controllers/adminPaymentsController");
 const { listSellerOpenOrders, adminCancelSubOrder } = require("../controllers/adminOrdersController");
 const { listDeletionRequests, resolveDeletionRequest } = require("../controllers/adminDeletionsController");
-const { listPayoutDestinationsForReview, reviewPayoutDestination } = require("../controllers/adminPayoutDestinationsController");
+const { listPayoutDestinationsForReview, reviewPayoutDestination, reconcilePayoutRecipient } = require("../controllers/adminPayoutDestinationsController");
 
 // Everything under /api/admin is admin-only.
 router.use(verifyAccessToken, allowedRoles("admin"));
@@ -82,6 +82,7 @@ router.post("/orders/:id/refunds", disputeWriteLimiter, initiateOrderRefund);
 router.post("/orders/:id/refunds/:refundReference/retry", disputeWriteLimiter, retryOrderRefund);
 router.get("/payout-destinations", listPayoutDestinationsForReview);
 router.patch("/payout-destinations/:id/review", disputeWriteLimiter, reviewPayoutDestination);
+router.post("/payout-destinations/:id/reconcile-recipient", disputeWriteLimiter, reconcilePayoutRecipient);
 router.get("/payouts", listSellerPayouts);
 router.patch("/sub-orders/:id/payout/queue", disputeWriteLimiter, queueSellerPayout);
 router.patch("/sub-orders/:id/payout/paid", disputeWriteLimiter, recordSellerPayoutPaid);
