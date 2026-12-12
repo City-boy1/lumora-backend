@@ -16,10 +16,9 @@ const {
 const { listSellers, suspendSeller, reinstateSeller } = require("../controllers/sellerAdminController");
 const { listDisputes, resolveDispute } = require("../controllers/adminDisputesController");
 const { listAudit } = require("../controllers/auditController");
-const { listPaymentOversight, getPaymentDetail, listSellerPayouts, queueSellerPayout, recordSellerPayoutPaid, returnSellerPayoutToEligible, initiateOrderRefund, retryOrderRefund, listRefundBanks, reconcileSellerTransfer, getPayoutReadiness, retrySellerTransfer, initiateSellerTransfer } = require("../controllers/adminPaymentsController");
+const { listPaymentOversight, getPaymentDetail, listSellerPayouts, recordSellerPayoutPaid, initiateOrderRefund, retryOrderRefund, listRefundBanks } = require("../controllers/adminPaymentsController");
 const { listSellerOpenOrders, adminCancelSubOrder } = require("../controllers/adminOrdersController");
 const { listDeletionRequests, resolveDeletionRequest } = require("../controllers/adminDeletionsController");
-const { listPayoutDestinationsForReview, reviewPayoutDestination, reconcilePayoutRecipient } = require("../controllers/adminPayoutDestinationsController");
 const { listUsers, getUserDetail } = require("../controllers/adminUsersController");
 
 // Everything under /api/admin is admin-only.
@@ -86,17 +85,8 @@ router.get("/payments/:id", getPaymentDetail);
 router.get("/refund-banks", listRefundBanks);
 router.post("/orders/:id/refunds", disputeWriteLimiter, initiateOrderRefund);
 router.post("/orders/:id/refunds/:refundReference/retry", disputeWriteLimiter, retryOrderRefund);
-router.get("/payout-destinations", listPayoutDestinationsForReview);
-router.patch("/payout-destinations/:id/review", disputeWriteLimiter, reviewPayoutDestination);
-router.post("/payout-destinations/:id/reconcile-recipient", disputeWriteLimiter, reconcilePayoutRecipient);
 router.get("/payouts", listSellerPayouts);
-router.get("/payout-readiness", getPayoutReadiness);
-router.post("/sub-orders/:id/payout/initiate", disputeWriteLimiter, initiateSellerTransfer);
-router.post("/sub-orders/:id/payout/reconcile", disputeWriteLimiter, reconcileSellerTransfer);
-router.post("/sub-orders/:id/payout/retry", disputeWriteLimiter, retrySellerTransfer);
-router.patch("/sub-orders/:id/payout/queue", disputeWriteLimiter, queueSellerPayout);
 router.patch("/sub-orders/:id/payout/paid", disputeWriteLimiter, recordSellerPayoutPaid);
-router.patch("/sub-orders/:id/payout/return-to-eligible", disputeWriteLimiter, returnSellerPayoutToEligible);
 
 router.get("/audit", listAudit);
 
