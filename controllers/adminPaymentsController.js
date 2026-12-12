@@ -22,6 +22,28 @@ function allocateCents(totalCents, rows) {
   return parts.map((part) => part.cents);
 }
 
+async function refreshRefundBlockedPayouts(orderId) {
+  const order = await ShopOrder.findById(orderId).select("payment.status payment.refundStatus").lean();
+  if (!order) return;
+  const subs = await SubOrder.find({ order: orderId, payoutStatus: { $nin: ["queued", "paid"] } })
+    .select("_id status receivedAt sellerAmount refundedSellerAmount").lean();
+  if (!subs.length) return;
+  const openDisputes = await Dispute.find({ subOrder: { $in: subs.map((sub) => sub._id) }, status: "open" })
+    .select("subOrder").lean();
+  const disputed = new Set(openDisputes.map((row) => String(row.subOrder)));
+  const canRelease = order.payment?.status === "paid" &&
+    ["none", "failed", "partially_refunded"].includes(order.payment?.refundStatus);
+  for (const sub of subs) {
+    const net = Math.max(0, Number(sub.sellerAmount || 0) - Number(sub.refundedSellerAmount || 0));
+    const eligible = canRelease && sub.status === "delivered" && !!sub.receivedAt &&
+      net > 0 && !disputed.has(String(sub._id));
+    await SubOrder.updateOne(
+      { _id: sub._id, payoutStatus: { $nin: ["queued", "paid"] } },
+      { $set: { payoutStatus: eligible ? "eligible" : "held" } }
+    );
+  }
+}
+
 function buildRefundAllocation({ order, subs, amount }) {
   const cents = Math.round(Number(amount) * 100);
   const alreadyProductRefunded = (order.refunds || []).filter((refund) => refund.status === "processed").reduce((sum, refund) =>
@@ -520,10 +542,7 @@ exports.applyRefundEvent = async (reference, status, providerData = {}) => {
         }
       );
     }
-    await SubOrder.updateMany(
-      { order: updated._id, payoutStatus: { $nin: ["queued", "paid"] } },
-      { $set: { payoutStatus: "held" } }
-    );
+    await refreshRefundBlockedPayouts(updated._id);
     const buyer = await User.findById(updated.buyer).select("_id").lean();
     if (buyer) {
       try {
@@ -553,9 +572,7 @@ exports.applyRefundEvent = async (reference, status, providerData = {}) => {
       { _id: updated._id },
       { $set: { "payment.refundStatus": active ? "processing" : Number(updated.payment?.refundedAmount || 0) > 0 ? "partially_refunded" : "failed" } }
     );
-    if (remainingRefundable > 0 && !active && Number(updated.payment?.refundedAmount || 0) <= 0) {
-      await SubOrder.updateMany({ order: updated._id, payoutStatus: "held", status: "delivered", receivedAt: { $ne: null } }, { $set: { payoutStatus: "eligible" } });
-    }
+    if (remainingRefundable > 0 && !active) await refreshRefundBlockedPayouts(updated._id);
     const buyer = await User.findById(updated.buyer).select("_id").lean();
     if (buyer) {
       try {
