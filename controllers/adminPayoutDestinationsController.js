@@ -144,6 +144,9 @@ exports.reviewPayoutDestination = asyncHandler(async (req, res) => {
     identityMethod = oneOf(req.body?.identityVerificationMethod, ["government_id", "third_party_kyc", "in_person"], "identity verification method");
     evidenceReference = requireText(req.body?.identityEvidenceReference, { min: 6, max: 100, label: "Evidence reference" });
     if (!identityMethod) throw new HttpError(400, "Select the identity verification method.");
+    if (current.method === "mobile_money") {
+      throw new HttpError(409, "Mobile Money ownership cannot yet be independently verified through the connected Paystack flow. This destination must remain blocked until a supported wallet-ownership verification provider is integrated.");
+    }
     if (current.method === "bank") {
       const resolvedName = current.providerResolvedNameEncrypted ? decrypt(current.providerResolvedNameEncrypted) : "";
       const normalize = (value) => String(value || "").normalize("NFKD").toLowerCase().replace(/[^a-z0-9]/g, "");
