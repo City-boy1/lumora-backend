@@ -5,6 +5,7 @@ const { verifyPayment } = require("../services/paymentService");
 const { cancelSubOrder } = require("../services/cancelService");
 const { REQUEST_AUTO_APPROVE_HOURS, AUTO_CANCEL_HOURS } = require("../utils/cancelReasons");
 const { notifyCancelRequestAnswered, notifyAutoCancelled } = require("../utils/cancelNotify");
+const { notifyReceiptAutoAccepted } = require("../utils/orderNotify");
 
 const HOUR = 60 * 60 * 1000;
 const EVERY_MS = 10 * 60 * 1000;
@@ -162,6 +163,9 @@ async function autoAcceptDelivered() {
         { _id: sub._id, payoutStatus: "eligible", receivedBy: "system" },
         { $set: { payoutStatus: "held" } }
       );
+    } else if (accepted) {
+      const parent = await orderFor(sub);
+      await notifyReceiptAutoAccepted({ order: parent, sub: accepted });
     }
   }
 }
