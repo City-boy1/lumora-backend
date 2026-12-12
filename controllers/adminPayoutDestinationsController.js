@@ -1,6 +1,8 @@
 const mongoose = require("mongoose");
 const SellerPayoutDestination = require("../models/sellerPayoutDestination");
 const { logAudit } = require("../utils/audit");
+const { decrypt } = require("../services/payoutDestinationCrypto");
+const { listTransferRecipients, fetchTransferRecipient } = require("../services/paymentService");
 const { asyncHandler, HttpError, requireObjectId, requireText, parsePage, oneOf } = require("../utils/validate");
 
 exports.listPayoutDestinationsForReview = asyncHandler(async (req, res) => {
@@ -11,7 +13,9 @@ exports.listPayoutDestinationsForReview = asyncHandler(async (req, res) => {
     ? { manualReviewStatus: "approved" }
     : status === "manual_review_rejected"
       ? { manualReviewStatus: "rejected" }
-      : { status };
+      : status === "pending_verification"
+        ? { status, manualReviewStatus: { $ne: "approved" } }
+        : { status };
   const [rows, total] = await Promise.all([
     SellerPayoutDestination.find(filter)
       .sort({ updatedBySellerAt: 1, _id: 1 })
@@ -37,6 +41,83 @@ exports.listPayoutDestinationsForReview = asyncHandler(async (req, res) => {
     })),
     pagination: { page, pages: Math.max(1, Math.ceil(total / limit)), total, limit },
   });
+});
+
+
+exports.reconcilePayoutRecipient = asyncHandler(async (req, res) => {
+  const id = requireObjectId(req.params.id, "destination id");
+  const destination = await SellerPayoutDestination.findById(id)
+    .select("+accountNameEncrypted +accountNumberEncrypted +paystackRecipientCode")
+    .lean();
+  if (!destination) throw new HttpError(404, "Payout destination not found.");
+  if (!["creating", "needs_review"].includes(destination.recipientRegistrationStatus)) {
+    throw new HttpError(409, "This destination does not need recipient reconciliation.");
+  }
+  if (destination.recipientRegistrationStatus === "creating" &&
+      Date.now() - new Date(destination.recipientRegistrationStartedAt || destination.updatedAt).getTime() < 2 * 60 * 1000) {
+    throw new HttpError(409, "Recipient registration is recent. Wait at least two minutes before reconciling.");
+  }
+
+  const accountNumber = decrypt(destination.accountNumberEncrypted).replace(/\D/g, "");
+  const accountName = decrypt(destination.accountNameEncrypted);
+  const normalize = (value) => String(value || "").normalize("NFKD").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const matches = [];
+  for (let page = 1; page <= 10; page += 1) {
+    const result = await listTransferRecipients({ page, perPage: 100 });
+    const rows = result.recipients || [];
+    for (const recipient of rows) {
+      const details = recipient.details || {};
+      const recipientNumber = String(details.account_number || "").replace(/\D/g, "");
+      const typeMatches = destination.method === "bank"
+        ? recipient.type === "ghipss"
+        : recipient.type === "mobile_money";
+      const providerMatches = String(details.bank_code || "") === String(destination.providerCode || "");
+      if (typeMatches && providerMatches && recipientNumber === accountNumber &&
+          normalize(recipient.name) === normalize(accountName) &&
+          recipient.recipient_code && recipient.active !== false && recipient.is_deleted !== true) {
+        matches.push(recipient);
+      }
+    }
+    if (rows.length < 100) break;
+  }
+
+  if (matches.length !== 1) {
+    await SellerPayoutDestination.updateOne({ _id: id, recipientRegistrationStatus: { $in: ["creating", "needs_review"] } }, {
+      $set: { recipientRegistrationStatus: "needs_review" },
+    });
+    return res.status(200).json({
+      reconciled: false,
+      matchCount: matches.length,
+      message: matches.length === 0
+        ? "No exact active Paystack recipient was found. No payout destination state was changed."
+        : "More than one matching Paystack recipient was found. Manual investigation is required; no recipient was selected.",
+    });
+  }
+
+  const recipient = matches[0];
+  const update = await SellerPayoutDestination.updateOne({
+    _id: id,
+    recipientRegistrationStatus: { $in: ["creating", "needs_review"] },
+    paystackRecipientCode: { $in: ["", null] },
+  }, {
+    $set: {
+      recipientRegistrationStatus: "created",
+      paystackRecipientCode: recipient.recipient_code,
+      providerVerifiedAt: destination.method === "bank" ? (destination.providerVerifiedAt || new Date()) : destination.providerVerifiedAt,
+      ...(destination.method === "bank" ? { status: "verified", verificationMethod: "paystack_bank_resolve" } : {}),
+    },
+  });
+  if (update.modifiedCount !== 1) throw new HttpError(409, "Destination changed during reconciliation. Refresh and try again.");
+
+  await logAudit(req, {
+    action: "seller_payout_recipient_reconciled",
+    targetType: "seller_payout_destination",
+    targetId: id,
+    targetLabel: destination.providerName,
+    reason: "Matched exactly one active Paystack transfer recipient by type, provider code, account number and normalized account name.",
+    meta: { method: destination.method, accountLast4: destination.accountLast4, recipientCodeSuffix: String(recipient.recipient_code).slice(-6) },
+  });
+  res.json({ reconciled: true, message: "Exactly one active Paystack recipient matched and was linked. This does not enable payouts." });
 });
 
 exports.reviewPayoutDestination = asyncHandler(async (req, res) => {
