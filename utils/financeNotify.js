@@ -29,6 +29,15 @@ async function notifyFinance({ subOrderId, stage, reason = "" }) {
         sellerText: `Payment for order ${order.orderNumber} is confirmed. Please open your LUMORA sales dashboard to process the order.`,
         buyerText: `Your payment for order ${order.orderNumber} is confirmed. Track delivery in your LUMORA account.`,
       },
+      payout_manual_success: {
+        sellerTitle: "Your payout has been recorded",
+        sellerMessage: `LUMORA has recorded your payout of ${money(Math.max(0, Number(sub.sellerAmount || 0) - Number(sub.refundedSellerAmount || 0)))} for order ${order.orderNumber} as paid.`,
+        buyerTitle: "Seller payout recorded",
+        buyerMessage: `The seller payout for order ${order.orderNumber} has been recorded as paid.`,
+        subject: `LUMORA seller payout · order ${order.orderNumber}`,
+        sellerText: `LUMORA has recorded your payout of ${money(Math.max(0, Number(sub.sellerAmount || 0) - Number(sub.refundedSellerAmount || 0)))} for order ${order.orderNumber} as paid. Contact support if the funds do not arrive.`,
+        buyerText: `The seller payout for order ${order.orderNumber} has been recorded as paid.`,
+      },
       payout_processing: {
         sellerTitle: "Seller payout processing",
         sellerMessage: `Your settlement of ${money(sub.sellerAmount)} for order ${order.orderNumber} has been submitted to Paystack. It is not marked paid until Paystack confirms success.`,
