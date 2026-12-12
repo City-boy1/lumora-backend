@@ -7,7 +7,7 @@ const { asyncHandler, HttpError, requireObjectId, requireText, parsePage, oneOf 
 
 exports.listPayoutDestinationsForReview = asyncHandler(async (req, res) => {
   const page = parsePage(req.query.page);
-  const status = oneOf(req.query.status, ["pending_verification", "verified", "rejected", "manual_review_approved", "manual_review_rejected"], "status") || "pending_verification";
+  const status = oneOf(req.query.status, ["all", "pending_verification", "verified", "rejected", "manual_review_approved", "manual_review_rejected", "name_mismatch", "needs_review"], "status") || "pending_verification";
   const limit = 20;
   const filter = status === "manual_review_approved"
     ? { manualReviewStatus: "approved" }
@@ -20,7 +20,7 @@ exports.listPayoutDestinationsForReview = asyncHandler(async (req, res) => {
     SellerPayoutDestination.find(filter)
       .sort({ updatedBySellerAt: 1, _id: 1 })
       .skip((page - 1) * limit).limit(limit)
-      .select("seller method providerName accountLast4 status manualReviewStatus recipientRegistrationStatus recipientRegistrationStartedAt updatedBySellerAt reviewedAt reviewReason verificationMethod providerVerifiedAt ownershipMatchStatus identityVerifiedAt identityVerificationMethod +providerResolvedNameEncrypted")
+      .select("seller method providerName accountLast4 status manualReviewStatus recipientRegistrationStatus recipientRegistrationStartedAt updatedBySellerAt reviewedAt reviewReason verificationMethod providerVerifiedAt ownershipMatchStatus identityVerifiedAt identityVerificationMethod verificationFailureReason +providerResolvedNameEncrypted")
       .populate({ path: "seller", select: "name email" }).lean(),
     SellerPayoutDestination.countDocuments(filter),
   ]);
@@ -43,7 +43,7 @@ exports.listPayoutDestinationsForReview = asyncHandler(async (req, res) => {
       ownershipMatchStatus: row.ownershipMatchStatus || "pending",
       identityVerifiedAt: row.identityVerifiedAt || null,
       identityVerificationMethod: row.identityVerificationMethod || null,
-      providerResolvedAccountName: row.providerResolvedNameEncrypted ? decrypt(row.providerResolvedNameEncrypted) : null,
+      providerResolvedAccountName: row.providerResolvedNameEncrypted ? decrypt(row.providerResolvedNameEncrypted) : null,\n      verificationFailureReason: row.verificationFailureReason || "",
     })),
     pagination: { page, pages: Math.max(1, Math.ceil(total / limit)), total, limit },
   });
@@ -53,7 +53,7 @@ exports.listPayoutDestinationsForReview = asyncHandler(async (req, res) => {
 exports.reconcilePayoutRecipient = asyncHandler(async (req, res) => {
   const id = requireObjectId(req.params.id, "destination id");
   const destination = await SellerPayoutDestination.findById(id)
-    .select("+accountNameEncrypted +accountNumberEncrypted +pendingResolvedNameEncrypted +pendingResolvedNumberEncrypted +paystackRecipientCode")
+    .select("+accountNameEncrypted +accountNumberEncrypted +pendingResolvedNameEncrypted +pendingResolvedNumberEncrypted +providerResolvedNameEncrypted +paystackRecipientCode")
     .lean();
   if (!destination) throw new HttpError(404, "Payout destination not found.");
   if (!["creating", "needs_review"].includes(destination.recipientRegistrationStatus)) {
@@ -65,7 +65,7 @@ exports.reconcilePayoutRecipient = asyncHandler(async (req, res) => {
   }
 
   const accountNumber = decrypt(destination.pendingResolvedNumberEncrypted || destination.accountNumberEncrypted).replace(/\D/g, "");
-  const accountName = decrypt(destination.pendingResolvedNameEncrypted || destination.accountNameEncrypted);
+  const accountName = destination.providerResolvedNameEncrypted ? decrypt(destination.providerResolvedNameEncrypted) : decrypt(destination.pendingResolvedNameEncrypted || destination.accountNameEncrypted);
   const normalize = (value) => String(value || "").normalize("NFKD").toLowerCase().replace(/[^a-z0-9]/g, "");
   const matches = [];
   for (let page = 1; page <= 10; page += 1) {
@@ -110,7 +110,7 @@ exports.reconcilePayoutRecipient = asyncHandler(async (req, res) => {
       recipientRegistrationStatus: "created",
       paystackRecipientCode: recipient.recipient_code,
       providerVerifiedAt: destination.method === "bank" ? (destination.providerVerifiedAt || new Date()) : destination.providerVerifiedAt,
-      ...(destination.method === "bank" ? { status: "verified", verificationMethod: "paystack_bank_resolve", providerResolvedNameEncrypted: encrypt(accountName), ownershipMatchStatus: "pending" } : {}),
+      providerResolvedNameEncrypted: destination.providerResolvedNameEncrypted || encrypt(accountName),\n      ...(destination.method === "bank" ? { status: "verified", verificationMethod: "paystack_bank_resolve", ownershipMatchStatus: "pending" } : {}),
     },
   });
   if (update.modifiedCount !== 1) throw new HttpError(409, "Destination changed during reconciliation. Refresh and try again.");
