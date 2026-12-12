@@ -127,9 +127,14 @@ exports.reviewPayoutDestination = asyncHandler(async (req, res) => {
   const action = oneOf(req.body?.action, ["approve", "reject"], "review action");
   if (!action) throw new HttpError(400, "Choose approve or reject.");
   const reason = requireText(req.body?.reason, { min: 5, max: 500, label: "Review reason" });
-  const nextStatus = action === "reject" ? "rejected" : "pending_verification";
+  const current = await SellerPayoutDestination.findById(id).select("status recipientRegistrationStatus paystackRecipientCode").lean();
+  if (!current || !["pending_verification", "verified"].includes(current.status)) throw new HttpError(409, "This payout destination is no longer available for review.");
+  if (action === "approve" && (current.recipientRegistrationStatus !== "created" || !current.paystackRecipientCode)) {
+    throw new HttpError(409, "Register and reconcile the Paystack recipient before approving this destination.");
+  }
+  const nextStatus = action === "reject" ? "rejected" : current.status;
   const destination = await SellerPayoutDestination.findOneAndUpdate(
-    { _id: new mongoose.Types.ObjectId(id), status: "pending_verification" },
+    { _id: new mongoose.Types.ObjectId(id), status: current.status, recipientRegistrationStatus: "created", paystackRecipientCode: { $exists: true, $ne: "" } },
     { $set: {
       status: nextStatus,
       manualReviewStatus: action === "approve" ? "approved" : "rejected",
