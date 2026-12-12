@@ -554,7 +554,7 @@ exports.confirmReceived = asyncHandler(async (req, res) => {
   const payoutCanBecomeEligible = ["none", "failed"].includes(order.payment?.refundStatus || "none");
   const updated = await SubOrder.findOneAndUpdate(
     { _id: sub._id, buyer: req.user.id, status: "delivered", receivedAt: null },
-    { $set: { receivedAt: now, payoutStatus: payoutCanBecomeEligible ? "eligible" : "held" } },
+    { $set: { receivedAt: now, receivedBy: "buyer", payoutStatus: payoutCanBecomeEligible ? "eligible" : "held" } },
     { returnDocument: "after" }
   ).lean();
   if (!updated && !sub.receivedAt) throw new HttpError(409, "This order changed. Refresh and try again.");
@@ -604,6 +604,13 @@ exports.reportProblem = asyncHandler(async (req, res) => {
     if (err?.code === 11000) throw new HttpError(409, "You already reported a problem with this order.");
     throw err;
   }
+
+  // Freeze any unpaid seller allocation as soon as a dispute is opened.
+  // A dispute opened concurrently with automatic receipt acceptance must win.
+  await SubOrder.updateOne(
+    { _id: sub._id, payoutStatus: { $ne: "paid" } },
+    { $set: { payoutStatus: "held" } }
+  );
 
   await notifyDisputeOpened({ order, sellerId: sub.seller, subOrderId: sub._id });
 
