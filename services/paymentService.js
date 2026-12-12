@@ -168,6 +168,24 @@ async function createTransferRecipient({ type, name, accountNumber, bankCode, me
   };
 }
 
+
+async function listTransferRecipients({ page = 1, perPage = 100 } = {}) {
+  const safePage = Math.max(1, Math.min(10, Number(page) || 1));
+  const safePerPage = Math.max(1, Math.min(100, Number(perPage) || 100));
+  const data = await requestPaystack(`/transferrecipient?perPage=${safePerPage}&page=${safePage}`);
+  return {
+    recipients: Array.isArray(data) ? data : [],
+    meta: data?.meta || null,
+  };
+}
+
+async function fetchTransferRecipient(recipientCode) {
+  if (typeof recipientCode !== "string" || !/^RCP_[A-Za-z0-9]+$/.test(recipientCode)) {
+    throw new Error("A valid Paystack recipient code is required.");
+  }
+  return requestPaystack(`/transferrecipient/${encodeURIComponent(recipientCode)}`);
+}
+
 async function verifyPayment(reference) {
   if (typeof reference !== "string" || reference.length < 10 || reference.length > 100) {
     throw new Error("Invalid payment reference.");
@@ -186,4 +204,4 @@ function verifyWebhookSignature(rawBody, headers = {}) {
   return received.length === expected.length && crypto.timingSafeEqual(expected, received);
 }
 
-module.exports = { createReference, startPayment, verifyPayment, createRefund, retryRefund, listRefundBanks, resolveBankAccount, fetchRefundByReference, fetchRefundById, verifyWebhookSignature, listPayoutProviders, createTransferRecipient };
+module.exports = { createReference, startPayment, verifyPayment, createRefund, retryRefund, listRefundBanks, resolveBankAccount, fetchRefundByReference, fetchRefundById, verifyWebhookSignature, listPayoutProviders, createTransferRecipient, listTransferRecipients, fetchTransferRecipient };
