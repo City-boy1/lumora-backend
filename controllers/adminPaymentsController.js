@@ -75,23 +75,23 @@ exports.listPaymentOversight = asyncHandler(async (req, res) => {
       { $addFields: {
         _activeRefunds: { $filter: {
           input: { $ifNull: ["$parent.refunds", []] }, as: "refund",
-          cond: { $in: ["$refund.status", ["pending", "processing", "needs_attention", "pending_review"]] },
+          cond: { $in: ["$$refund.status", ["pending", "processing", "needs_attention", "pending_review"]] },
         } },
       } },
       { $addFields: {
         _reservedForThisSub: { $sum: { $map: {
           input: "$_activeRefunds", as: "refund",
           in: { $sum: { $map: {
-            input: { $filter: { input: { $ifNull: ["$refund.sellerAllocations", []] }, as: "allocation", cond: { $eq: ["$allocation.subOrder", "$_id"] } } },
-            as: "allocation", in: "$allocation.amount",
+            input: { $filter: { input: { $ifNull: ["$$refund.sellerAllocations", []] }, as: "allocation", cond: { $eq: ["$$allocation.subOrder", "$_id"] } } },
+            as: "allocation", in: "$$allocation.amount",
           } } },
         } } },
       } },
       { $addFields: {
         _remaining: { $max: [0, { $subtract: ["$subtotal", { $add: [{ $ifNull: ["$refundedSubtotal", 0] }, "$_reservedForThisSub"] }] }] },
       } },
-      { $match: { _remaining: { $gt: 0 } } },
-      { $group: { _id: null, amount: { $sum: "$_remaining" }, count: { $sum: 1 } } },
+      { $match: { $or: [{ _remaining: { $gt: 0 } }, { _reservedForThisSub: { $gt: 0 } }] } },
+      { $group: { _id: null, amount: { $sum: { $add: ["$_remaining", "$_reservedForThisSub"] } }, count: { $sum: 1 } } },
     ]),
     SubOrder.aggregate([
       { $match: { payoutStatus: { $in: ["eligible", "held", "queued", "paid"] } } },
@@ -574,8 +574,8 @@ exports.initiateOrderRefund = asyncHandler(async (req, res) => {
     {
       _id: id,
       "payment.status": "paid",
-      "payment.refundStatus": { $in: ["none", "failed", "pending_review", "partially_refunded"] },
-      refunds: { $not: { $elemMatch: { status: { $in: ["pending", "processing", "needs_attention", "pending_review"] } } } },
+      "payment.refundStatus": { $in: ["none", "failed", "pending_review", "processing", "needs_attention", "partially_refunded"] },
+      refunds: { $not: { $elemMatch: { status: { $in: ["pending", "processing", "needs_attention", "pending_review"] }, "sellerAllocations.subOrder": targetSubOrderId } } },
       $expr: {
         $lte: [
           { $add: [
