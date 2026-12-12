@@ -299,19 +299,45 @@ exports.getPayoutReadiness = asyncHandler(async (req, res) => {
 });
 
 
+exports.initiateSellerTransfer = asyncHandler(async (req, res) => {
+  const id = requireObjectId(req.params.id, "sub-order id");
+  const { initiateEligibleSellerPayout } = require("../services/sellerPayoutTransferService");
+  const result = await initiateEligibleSellerPayout(id);
+  if (result.skipped) throw new HttpError(409, result.reason || "This payout cannot be initiated.");
+
+  await logAudit(req, {
+    action: "seller_payout_initiated",
+    targetType: "subOrder",
+    targetId: id,
+    reason: "Admin initiated a Paystack seller transfer after reviewing the eligible settlement.",
+    meta: { reference: result.reference, status: result.status || "needs_review" },
+  });
+
+  if (result.needsReview) {
+    return res.status(202).json({
+      message: "Paystack's response was uncertain. The payout is locked for reconciliation; do not initiate another transfer.",
+      payout: result,
+    });
+  }
+  res.status(202).json({ message: "Paystack seller transfer submitted.", payout: result });
+});
+
 exports.retrySellerTransfer = asyncHandler(async (req, res) => {
   const id = requireObjectId(req.params.id, "sub-order id");
   const { retryFailedSellerPayout } = require("../services/sellerPayoutTransferService");
   const result = await retryFailedSellerPayout(id);
-  if (!result.initiated) throw new HttpError(409, result.reason || "Transfer retry was not started.");
+  if (!result.initiated && !result.needsReview) throw new HttpError(409, result.reason || "Transfer retry was not started.");
   await logAudit(req, {
     action: "seller_payout_retry",
     targetType: "subOrder",
     targetId: id,
     reason: "Retry of a transfer after Paystack verification confirmed the previous attempt failed, reusing its original reference.",
-    meta: { reference: result.reference, status: result.status },
+    meta: { reference: result.reference, status: result.status || "needs_review" },
   });
-  res.json({ message: "Paystack transfer retry submitted using the original reference.", payout: result });
+  if (result.needsReview) {
+    return res.status(202).json({ message: "Retry response was uncertain. Reconcile the existing transfer reference before another attempt.", payout: result });
+  }
+  res.status(202).json({ message: "Paystack transfer retry submitted using the original reference.", payout: result });
 });
 
 exports.reconcileSellerTransfer = asyncHandler(async (req, res) => {
