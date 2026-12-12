@@ -3,6 +3,7 @@ const router = express.Router();
 const { rateLimit } = require("express-rate-limit");
 
 const { verifyAccessToken, allowedRoles } = require("../middleware/authMiddleware");
+const uploadCategoryImage = require("../middleware/uploadCategoryImage");
 const {
   getProductsForReview,
   approveProduct,
@@ -62,8 +63,8 @@ router.patch("/products/:id/approve", approveProduct);
 router.patch("/products/:id/reject", rejectProduct);
 
 router.get("/categories", getCategoriesAdmin);
-router.post("/categories", createCategory);
-router.put("/categories/:id", updateCategory);
+router.post("/categories", uploadCategoryImage, createCategory);
+router.put("/categories/:id", uploadCategoryImage, updateCategory);
 router.delete("/categories/:id", deleteCategory);
 
 router.get("/sellers", listSellers);
