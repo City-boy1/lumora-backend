@@ -127,17 +127,18 @@ exports.reviewPayoutDestination = asyncHandler(async (req, res) => {
   const action = oneOf(req.body?.action, ["approve", "reject"], "review action");
   if (!action) throw new HttpError(400, "Choose approve or reject.");
   const reason = requireText(req.body?.reason, { min: 5, max: 500, label: "Review reason" });
-  const current = await SellerPayoutDestination.findById(id).select("status recipientRegistrationStatus paystackRecipientCode").lean();
+  const current = await SellerPayoutDestination.findById(id).select("status method verificationMethod recipientRegistrationStatus paystackRecipientCode").lean();
   if (!current || !["pending_verification", "verified"].includes(current.status)) throw new HttpError(409, "This payout destination is no longer available for review.");
   if (action === "approve" && (current.recipientRegistrationStatus !== "created" || !current.paystackRecipientCode)) {
     throw new HttpError(409, "Register and reconcile the Paystack recipient before approving this destination.");
   }
-  const nextStatus = action === "reject" ? "rejected" : current.status;
+  const nextStatus = action === "reject" ? "rejected" : "verified";
   const destination = await SellerPayoutDestination.findOneAndUpdate(
     { _id: new mongoose.Types.ObjectId(id), status: current.status, recipientRegistrationStatus: "created", paystackRecipientCode: { $exists: true, $ne: "" } },
     { $set: {
       status: nextStatus,
       manualReviewStatus: action === "approve" ? "approved" : "rejected",
+      ...(action === "approve" && current.method === "mobile_money" ? { verificationMethod: "manual_admin_review" } : {}),
       reviewedBy: new mongoose.Types.ObjectId(req.user.id),
       reviewedAt: new Date(),
       reviewReason: reason,
@@ -152,10 +153,10 @@ exports.reviewPayoutDestination = asyncHandler(async (req, res) => {
     targetId: destination._id,
     targetLabel: destination.seller?.email || destination.providerName,
     reason,
-    meta: { method: destination.method, providerName: destination.providerName, accountLast4: destination.accountLast4, verificationMethod: "manual_admin_review" },
+    meta: { method: destination.method, providerName: destination.providerName, accountLast4: destination.accountLast4, verificationMethod: destination.verificationMethod || "manual_admin_review" },
   });
   res.json({
-    message: action === "approve" ? "Destination marked as manually reviewed." : "Destination rejected.",
+    message: action === "approve" ? "Destination approved after manual review. Automated payouts still depend on the separate payout feature switch." : "Destination rejected.",
     destination: { id: String(destination._id), status: destination.status, reviewedAt: destination.reviewedAt, reviewReason: destination.reviewReason },
   });
 });
