@@ -64,7 +64,7 @@ async function saveFile({ folder, name, buffer, type }) {
     await fs.mkdir(path.dirname(full), { recursive: true });
     await fs.writeFile(full, buffer);
   }
-  if (driver === "r2") return `${process.env.R2_PUBLIC_URL.replace(/\\/+$/, "")}/${rel}`;
+  if (driver === "r2") return `${process.env.R2_PUBLIC_URL.replace(/\/+$/, "")}/${rel}`;
   return `/${rel}`;
 }
 
