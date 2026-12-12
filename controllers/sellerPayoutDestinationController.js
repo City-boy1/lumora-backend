@@ -3,6 +3,11 @@ const { encrypt, decrypt } = require("../services/payoutDestinationCrypto");
 const { logAudit } = require("../utils/audit");
 
 const clean = (value, max = 100) => typeof value === "string" ? value.trim().slice(0, max) : "";
+const PAYOUT_EDIT_LOCK_MS = 7 * 24 * 60 * 60 * 1000;
+const getNextEditableAt = (doc) => {
+  const lastUpdated = doc.updatedBySellerAt || doc.updatedAt;
+  return lastUpdated ? new Date(new Date(lastUpdated).getTime() + PAYOUT_EDIT_LOCK_MS) : null;
+};
 
 const mask = (doc) => ({
   method: doc.method,
@@ -13,6 +18,8 @@ const mask = (doc) => ({
   sellerConfirmedAt: doc.sellerConfirmedAt || null,
   sellerConfirmationVersion: doc.sellerConfirmationVersion || "",
   updatedAt: doc.updatedAt,
+  nextEditableAt: getNextEditableAt(doc),
+  canEdit: !getNextEditableAt(doc) || getNextEditableAt(doc).getTime() <= Date.now(),
 });
 
 exports.getMyPayoutDestination = async (req, res) => {
@@ -36,12 +43,22 @@ exports.saveMyPayoutDestination = async (req, res) => {
 
   const existing = await SellerPayoutDestination.findOne({ seller: req.user.id })
     .select("+accountNumberEncrypted +accountNameEncrypted");
+  if (existing) {
+    const nextEditableAt = getNextEditableAt(existing);
+    if (nextEditableAt && nextEditableAt.getTime() > Date.now()) {
+      return res.status(429).json({
+        code: "PAYOUT_DETAILS_EDIT_LOCKED",
+        nextEditableAt,
+        message: `For security, payout details can only be changed once every 7 days. You can edit them again on ${nextEditableAt.toLocaleString()}.`,
+      });
+    }
+  }
   if (!accountNumber && existing && existing.method === method && existing.providerName === providerName) {
     accountNumber = decrypt(existing.accountNumberEncrypted);
   }
   if (!accountNumber) return res.status(400).json({ message: "Enter your bank account number or Mobile Money number." });
   if (method === "bank" && !/^\\d{6,20}$/.test(accountNumber)) return res.status(400).json({ message: "Enter a valid bank account number." });
-  if (method === "mobile_money" && !/^\\+?\\d{9,15}$/.test(accountNumber)) return res.status(400).json({ message: "Enter a valid Mobile Money number." });
+  if (method === "mobile_money" && !/^(?:0\\d{9}|\\+?233\\d{9})$/.test(accountNumber)) return res.status(400).json({ message: "Enter a valid Ghana Mobile Money number (e.g. 0241234567 or +233241234567)." });
 
   const now = new Date();
   const payload = {
@@ -98,6 +115,13 @@ exports.saveMyPayoutDestination = async (req, res) => {
 };
 
 exports.deleteMyPayoutDestination = async (req, res) => {
+  const existing = await SellerPayoutDestination.findOne({ seller: req.user.id }).select("updatedBySellerAt updatedAt").lean();
+  if (existing) {
+    const nextEditableAt = getNextEditableAt(existing);
+    if (nextEditableAt && nextEditableAt.getTime() > Date.now()) {
+      return res.status(429).json({ code: "PAYOUT_DETAILS_EDIT_LOCKED", nextEditableAt, message: `Payout details cannot be changed or removed until ${nextEditableAt.toLocaleString()}.` });
+    }
+  }
   await SellerPayoutDestination.deleteOne({ seller: req.user.id });
   res.json({ message: "Payout details removed. Add and confirm new details before publishing products again." });
 };
