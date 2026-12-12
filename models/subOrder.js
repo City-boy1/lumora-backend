@@ -63,11 +63,11 @@ const subOrderSchema = new Schema(
     refundedPlatformFee: { type: Number, default: 0, min: 0 },
     payoutStatus: {
       type: String,
-      enum: ["not_ready", "eligible", "queued", "paid", "held"],
+      enum: ["not_ready", "eligible", "queued", "paid", "held", "test_completed"],
       default: "not_ready",
     },
     payoutTransferReference: { type: String, default: "" },
-    payoutTransferStatus: { type: String, enum: ["not_started", "initiating", "processing", "success", "failed", "needs_review"], default: "not_started", index: true },
+    payoutTransferStatus: { type: String, enum: ["not_started", "initiating", "processing", "success", "test_success", "failed", "needs_review"], default: "not_started", index: true },
     payoutTransferAttemptedAt: { type: Date, default: null },
     payoutTransferProviderId: { type: String, default: "" },
     payoutTransferFailureReason: { type: String, default: "", maxlength: 300 },
