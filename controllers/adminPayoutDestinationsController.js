@@ -14,13 +14,13 @@ exports.listPayoutDestinationsForReview = asyncHandler(async (req, res) => {
     : status === "manual_review_rejected"
       ? { manualReviewStatus: "rejected" }
       : status === "pending_verification"
-        ? { status, manualReviewStatus: { $ne: "approved" } }
+        ? { status: { $in: ["pending_verification", "verified"] }, manualReviewStatus: { $ne: "approved" } }
         : { status };
   const [rows, total] = await Promise.all([
     SellerPayoutDestination.find(filter)
       .sort({ updatedBySellerAt: 1, _id: 1 })
       .skip((page - 1) * limit).limit(limit)
-      .select("seller method providerName accountLast4 status manualReviewStatus updatedBySellerAt reviewedAt reviewReason verificationMethod providerVerifiedAt")
+      .select("seller method providerName accountLast4 status manualReviewStatus recipientRegistrationStatus recipientRegistrationStartedAt updatedBySellerAt reviewedAt reviewReason verificationMethod providerVerifiedAt")
       .populate({ path: "seller", select: "name email" }).lean(),
     SellerPayoutDestination.countDocuments(filter),
   ]);
