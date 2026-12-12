@@ -583,7 +583,8 @@ exports.confirmReceived = asyncHandler(async (req, res) => {
   }
 
   const now = new Date();
-  const payoutCanBecomeEligible = ["none", "failed"].includes(order.payment?.refundStatus || "none");
+  // Receipt confirmation is scoped to this seller order, not sibling refunds.
+  const payoutCanBecomeEligible = order.payment?.status === "paid" && sub.status === "delivered";
   const updated = await SubOrder.findOneAndUpdate(
     { _id: sub._id, buyer: req.user.id, status: "delivered", receivedAt: null },
     { $set: { receivedAt: now, receivedBy: "buyer", payoutStatus: payoutCanBecomeEligible ? "eligible" : "held" } },
