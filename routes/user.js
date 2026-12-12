@@ -20,6 +20,7 @@ router.use(verifyAccessToken);
 
 router.get("/me", getMyProfile);
 router.patch("/me", saveLimiter, uploadAvatar, updateMyProfile);
+router.get("/me/payout-providers", allowedRoles("seller"), payoutDestination.getMyPayoutProviders);
 router.get("/me/payout-destination", allowedRoles("seller"), payoutDestination.getMyPayoutDestination);
 router.put("/me/payout-destination", allowedRoles("seller"), saveLimiter, payoutDestination.saveMyPayoutDestination);
 router.delete("/me/payout-destination", allowedRoles("seller"), saveLimiter, payoutDestination.deleteMyPayoutDestination);
