@@ -1,5 +1,6 @@
 const SubOrder = require("../models/subOrder");
 const ShopOrder = require("../models/shopOrder");
+const Dispute = require("../models/dispute");
 const { cancelSubOrder } = require("../services/cancelService");
 const { REQUEST_AUTO_APPROVE_HOURS, AUTO_CANCEL_HOURS } = require("../utils/cancelReasons");
 const { notifyCancelRequestAnswered, notifyAutoCancelled } = require("../utils/cancelNotify");
@@ -66,6 +67,64 @@ async function autoCancelStale() {
   }
 }
 
+// Automatically accept delivery after the buyer's seven-day review window.
+// This only makes the seller allocation eligible in LUMORA's ledger; it never
+// initiates a Paystack transfer or represents escrow.
+async function autoAcceptDelivered() {
+  const cutoff = new Date(Date.now() - 7 * 24 * HOUR);
+  const candidates = await SubOrder.find({
+    status: "delivered",
+    receivedAt: null,
+    deliveredAt: { $lte: cutoff },
+  }).select("_id order seller deliveredAt").sort({ deliveredAt: 1 }).limit(BATCH).lean();
+
+  for (const sub of candidates) {
+    const order = await ShopOrder.findById(sub.order)
+      .select("payment.status payment.refundStatus")
+      .lean();
+    if (order?.payment?.status !== "paid") continue;
+    if (!["none", "failed"].includes(order.payment?.refundStatus || "none")) continue;
+    if (await Dispute.exists({ subOrder: sub._id, status: "open" })) continue;
+
+    const now = new Date();
+    const accepted = await SubOrder.findOneAndUpdate(
+      {
+        _id: sub._id,
+        order: sub.order,
+        status: "delivered",
+        receivedAt: null,
+        deliveredAt: { $lte: cutoff },
+        payoutStatus: { $nin: ["queued", "paid"] },
+      },
+      {
+        $set: {
+          receivedAt: now,
+          receivedBy: "system",
+          autoReceivedAt: now,
+          payoutStatus: "eligible",
+        },
+        $push: {
+          timeline: {
+            status: "received",
+            at: now,
+            note: "Automatically accepted after the seven-day buyer review period.",
+          },
+        },
+      },
+      { returnDocument: "after" }
+    ).lean();
+
+    // Recheck after the atomic acceptance. If a dispute raced with this job,
+    // keep the seller allocation held for review rather than eligible.
+    if (accepted && await Dispute.exists({ subOrder: sub._id, status: "open" })) {
+      await SubOrder.updateOne(
+        { _id: sub._id, payoutStatus: "eligible", receivedBy: "system" },
+        { $set: { payoutStatus: "held" } }
+      );
+    }
+  }
+}
+
 // Safe to run on several servers at once: every step is an atomic update,
 // so only the run that wins an order cancels it and sends its notifications.
 async function runOrderJobs() {
@@ -74,6 +133,7 @@ async function runOrderJobs() {
   try {
     await autoApproveRequests();
     await autoCancelStale();
+    await autoAcceptDelivered();
   } catch (e) {
     console.error("order jobs failed:", e.message);
   } finally {
