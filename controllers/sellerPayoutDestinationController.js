@@ -58,7 +58,7 @@ exports.saveMyPayoutDestination = async (req, res) => {
   }
   if (!accountNumber) return res.status(400).json({ message: "Enter your bank account number or Mobile Money number." });
   if (method === "bank" && !/^\d{6,20}$/.test(accountNumber)) return res.status(400).json({ message: "Enter a valid bank account number." });
-  if (method === "mobile_money" && !/^(?:0\d{9}|\\+?233\d{9})$/.test(accountNumber)) return res.status(400).json({ message: "Enter a valid Ghana Mobile Money number (e.g. 0241234567 or +233241234567)." });
+  if (method === "mobile_money" && !/^(?:0\d{9}|\+?233\d{9})$/.test(accountNumber)) return res.status(400).json({ message: "Enter a valid Ghana Mobile Money number (e.g. 0241234567 or +233241234567)." });
 
   const now = new Date();
   const payload = {
