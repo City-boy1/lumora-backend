@@ -43,7 +43,8 @@ exports.listPayoutDestinationsForReview = asyncHandler(async (req, res) => {
       ownershipMatchStatus: row.ownershipMatchStatus || "pending",
       identityVerifiedAt: row.identityVerifiedAt || null,
       identityVerificationMethod: row.identityVerificationMethod || null,
-      providerResolvedAccountName: row.providerResolvedNameEncrypted ? decrypt(row.providerResolvedNameEncrypted) : null,\n      verificationFailureReason: row.verificationFailureReason || "",
+      providerResolvedAccountName: row.providerResolvedNameEncrypted ? decrypt(row.providerResolvedNameEncrypted) : null,
+      verificationFailureReason: row.verificationFailureReason || "",
     })),
     pagination: { page, pages: Math.max(1, Math.ceil(total / limit)), total, limit },
   });
@@ -110,7 +111,8 @@ exports.reconcilePayoutRecipient = asyncHandler(async (req, res) => {
       recipientRegistrationStatus: "created",
       paystackRecipientCode: recipient.recipient_code,
       providerVerifiedAt: destination.method === "bank" ? (destination.providerVerifiedAt || new Date()) : destination.providerVerifiedAt,
-      providerResolvedNameEncrypted: destination.providerResolvedNameEncrypted || encrypt(accountName),\n      ...(destination.method === "bank" ? { status: "verified", verificationMethod: "paystack_bank_resolve", ownershipMatchStatus: "pending" } : {}),
+      providerResolvedNameEncrypted: destination.providerResolvedNameEncrypted || encrypt(accountName),
+      ...(destination.method === "bank" ? { status: "verified", verificationMethod: "paystack_bank_resolve", ownershipMatchStatus: "pending" } : {}),
     },
   });
   if (update.modifiedCount !== 1) throw new HttpError(409, "Destination changed during reconciliation. Refresh and try again.");
