@@ -1,5 +1,7 @@
 const SellerPayoutDestination = require("../models/sellerPayoutDestination");
-const { encrypt } = require("../services/payoutDestinationCrypto");
+const { encrypt, decrypt } = require("../services/payoutDestinationCrypto");
+const { listPayoutProviders, resolveBankAccount, createTransferRecipient } = require("../services/paymentService");
+const { logAudit } = require("../utils/audit");
 
 const clean = (value, max = 100) => typeof value === "string" ? value.trim().slice(0, max) : "";
 const mask = (doc) => ({
@@ -9,6 +11,60 @@ const mask = (doc) => ({
   status: doc.status,
   updatedAt: doc.updatedAt,
 });
+
+exports.listMyPayoutProviders = async (req, res) => {
+  const method = clean(req.query?.method, 20);
+  if (!["bank", "mobile_money"].includes(method)) return res.status(400).json({ message: "Choose bank or Mobile Money." });
+  try {
+    const providers = await listPayoutProviders({ method });
+    res.json({ providers });
+  } catch (error) {
+    res.status(error.statusCode || 502).json({ message: "Paystack payout providers are temporarily unavailable." });
+  }
+};
+
+exports.verifyMyPayoutDestination = async (req, res) => {
+  const destination = await SellerPayoutDestination.findOne({ seller: req.user.id }).select("+accountNameEncrypted +accountNumberEncrypted");
+  if (!destination) return res.status(404).json({ message: "Save a payout destination first." });
+  if (destination.status === "verified" && destination.verificationMethod === "paystack_bank_resolve") {
+    return res.json({ message: "This bank destination has already been verified with Paystack.", destination: mask(destination) });
+  }
+  if (destination.method !== "bank") {
+    return res.status(409).json({ message: "Automated ownership verification for this Mobile Money provider is not available yet. Your details remain saved but cannot receive automated payouts." });
+  }
+  try {
+    const providers = await listPayoutProviders({ method: "bank" });
+    const provider = providers.find((item) => item.name.toLowerCase() === destination.providerName.toLowerCase());
+    if (!provider) return res.status(400).json({ message: "Choose a bank name returned by Paystack. Check the provider name and try again." });
+    const accountNumber = decrypt(destination.accountNumberEncrypted);
+    const expectedName = decrypt(destination.accountNameEncrypted);
+    const resolved = await resolveBankAccount({ accountNumber, bankCode: provider.code });
+    const normalize = (value) => String(value || "").normalize("NFKD").toLowerCase().replace(/[^a-z0-9]/g, "");
+    if (normalize(resolved.accountNumber) !== normalize(accountNumber) || normalize(resolved.accountName) !== normalize(expectedName)) {
+      await SellerPayoutDestination.updateOne({ _id: destination._id }, { $set: { status: "pending_verification", verificationMethod: null, reviewedBy: null, reviewedAt: null, reviewReason: "Paystack account-name verification did not match the submitted seller details." }, $unset: { paystackRecipientCode: 1, providerCode: 1 } });
+      return res.status(422).json({ message: "The registered bank account name does not match the account holder name you entered. Check the details before trying again." });
+    }
+    const recipient = await createTransferRecipient({
+      type: "ghipss", name: resolved.accountName, accountNumber: resolved.accountNumber, bankCode: provider.code,
+      metadata: { sellerId: String(req.user.id), destinationId: String(destination._id) },
+    });
+    await SellerPayoutDestination.updateOne({ _id: destination._id }, { $set: {
+      status: "verified", providerCode: provider.code, paystackRecipientCode: recipient.recipientCode,
+      providerVerifiedAt: new Date(), verificationMethod: "paystack_bank_resolve",
+      reviewedBy: null, reviewedAt: new Date(), reviewReason: "Account name and number matched Paystack bank resolution.",
+    } });
+    await logAudit(req, {
+      action: "seller_payout_destination_provider_verified", targetType: "seller_payout_destination",
+      targetId: destination._id, targetLabel: destination.providerName,
+      reason: "Paystack bank account resolution matched the submitted account holder name.",
+      meta: { method: "bank", providerName: destination.providerName, accountLast4: destination.accountLast4, verificationMethod: "paystack_bank_resolve" },
+    });
+    const updated = await SellerPayoutDestination.findById(destination._id).lean();
+    res.json({ message: "Bank account name matched Paystack and a transfer recipient was registered. Automated payouts are still disabled.", destination: mask(updated) });
+  } catch (error) {
+    res.status(error.statusCode || 502).json({ message: error.statusCode === 503 ? error.message : "Paystack could not verify this bank destination right now. Your saved details have not been approved for payouts." });
+  }
+};
 
 exports.getMyPayoutDestination = async (req, res) => {
   const destination = await SellerPayoutDestination.findOne({ seller: req.user.id }).select("-accountNameEncrypted -accountNumberEncrypted").lean();
