@@ -63,14 +63,17 @@ const approveProduct = async (req, res) => {
       return res.status(400).json({ message: "Invalid product ID" });
     }
 
-    const payoutDestination = await require("../models/sellerPayoutDestination").findOne({ seller: (await Product.findById(req.params.id).select("createdBy").lean())?.createdBy })
-      .select("status manualReviewStatus ownershipMatchStatus identityVerifiedAt recipientRegistrationStatus paystackRecipientCode providerVerifiedAt")
-      .lean();
-    if (!payoutDestination || payoutDestination.status !== "verified" ||
+    const productOwner = await Product.findById(req.params.id).select("createdBy").lean();
+    if (!productOwner) return res.status(404).json({ message: "Product not found" });
+    const payoutDestination = req.user?.role === "admin" && String(productOwner.createdBy) !== String(getUserId(req))
+      ? await require("../models/sellerPayoutDestination").findOne({ seller: productOwner.createdBy })
+        .select("status manualReviewStatus ownershipMatchStatus identityVerifiedAt recipientRegistrationStatus paystackRecipientCode providerVerifiedAt").lean()
+      : null;
+    if (req.user?.role !== "admin" && (!payoutDestination || payoutDestination.status !== "verified" ||
         payoutDestination.manualReviewStatus !== "approved" ||
         payoutDestination.ownershipMatchStatus !== "matched" ||
         !payoutDestination.identityVerifiedAt || !payoutDestination.providerVerifiedAt ||
-        payoutDestination.recipientRegistrationStatus !== "created" || !payoutDestination.paystackRecipientCode) {
+        payoutDestination.recipientRegistrationStatus !== "created" || !payoutDestination.paystackRecipientCode)) {
       return res.status(409).json({
         code: "SELLER_PAYOUT_VERIFICATION_REQUIRED",
         message: "This seller's payout account has not been verified yet. Ask the seller to complete payout setup before publishing this product.",
