@@ -25,13 +25,13 @@ exports.listUsers = asyncHandler(async (req, res) => {
   ]);
   const ids = users.map((u) => u._id);
   const [stores, orderStats] = await Promise.all([
-    Store.find({ owner: { $in: ids } }).select("owner name status logo").lean(),
+    Store.find({ owner: { $in: ids } }).select("owner name status logo suspensionReason suspendedAt createdAt").lean(),
     SubOrder.aggregate([{ $match: { $or: [{ seller: { $in: ids } }, { buyer: { $in: ids } }] } }, { $group: { _id: { $cond: [{ $in: ["$seller", ids] }, "$seller", "$buyer"] }, orders: { $sum: 1 } } }]),
   ]);
   const storeByOwner = new Map(stores.map((s) => [String(s.owner), s]));
   const ordersByUser = new Map(orderStats.map((s) => [String(s._id), s.orders]));
   res.json({
-    users: users.map((u) => ({ ...u, store: storeByOwner.get(String(u._id)) || null, orderCount: ordersByUser.get(String(u._id)) || 0 })),
+    users: users.map((u) => { const store = storeByOwner.get(String(u._id)) || null; return { ...u, store, accountStatus: store?.status === "suspended" ? "suspended" : "active", orderCount: ordersByUser.get(String(u._id)) || 0 }; }),
     counts: Object.fromEntries(counts.map((c) => [c._id, c.count])),
     total, page, pages: Math.max(1, Math.ceil(total / PAGE_SIZE)),
   });
@@ -43,15 +43,15 @@ exports.getUserDetail = asyncHandler(async (req, res) => {
     .select("name email role avatar phone address bio sellerSince sellerTermsAcceptedAt createdAt updatedAt").lean();
   if (!user) throw new HttpError(404, "User not found");
   const [store, purchases, sales, destination] = await Promise.all([
-    Store.findOne({ owner: id }).select("name description logo address status createdAt").lean(),
-    ShopOrder.find({ buyer: id }).select("orderNumber grandTotal payment.status payment.paidAt createdAt").sort({ createdAt: -1 }).limit(20).lean(),
-    SubOrder.find({ seller: id }).select("order store subtotal sellerAmount status payoutStatus payoutTransferStatus payoutPaidAt createdAt").populate("order", "orderNumber payment.status").sort({ createdAt: -1 }).limit(20).lean(),
-    SellerPayoutDestination.findOne({ seller: id }).select("method providerName accountLast4 status ownershipMatchStatus recipientRegistrationStatus providerVerifiedAt verificationMethod").lean(),
+    Store.findOne({ owner: id }).select("name description logo address status suspensionReason suspendedAt createdAt updatedAt").lean(),
+    ShopOrder.find({ buyer: id }).select("orderNumber grandTotal itemsTotal deliveryFee payment.status payment.method payment.reference payment.paidAt createdAt").sort({ createdAt: -1 }).limit(20).lean(),
+    SubOrder.find({ seller: id }).select("order store items subtotal platformFee sellerAmount refundedSellerAmount status timeline payoutStatus payoutTransferStatus payoutTransferReference payoutTransferFailureReason payoutPaidAt receivedAt createdAt").populate("order", "orderNumber payment.status").sort({ createdAt: -1 }).limit(20).lean(),
+    SellerPayoutDestination.findOne({ seller: id }).select("method providerName accountLast4 status ownershipMatchStatus recipientRegistrationStatus providerVerifiedAt verificationMethod manualReviewStatus reviewedAt reviewReason verificationFailureReason updatedBySellerAt").lean(),
   ]);
   res.json({
     user, store,
-    purchases: purchases.map((o) => ({ id: o._id, orderNumber: o.orderNumber, total: o.grandTotal, paymentStatus: o.payment?.status || "unknown", paidAt: o.payment?.paidAt || null, createdAt: o.createdAt })),
-    sales: sales.map((s) => ({ id: s._id, orderNumber: s.order?.orderNumber || "", store: s.store?.name || "", subtotal: s.subtotal, sellerAmount: s.sellerAmount, orderStatus: s.status, payoutStatus: s.payoutStatus, transferStatus: s.payoutTransferStatus, paidAt: s.payoutPaidAt, createdAt: s.createdAt })),
+    purchases: purchases.map((o) => ({ id: o._id, orderNumber: o.orderNumber, total: o.grandTotal, itemsTotal: o.itemsTotal || 0, deliveryFee: o.deliveryFee || 0, paymentMethod: o.payment?.method || "", paymentReference: o.payment?.reference || "", paymentStatus: o.payment?.status || "unknown", paidAt: o.payment?.paidAt || null, createdAt: o.createdAt })),
+    sales: sales.map((s) => ({ id: s._id, orderNumber: s.order?.orderNumber || "", store: s.store?.name || "", items: s.items || [], subtotal: s.subtotal, platformFee: s.platformFee || 0, sellerAmount: s.sellerAmount, refundedSellerAmount: s.refundedSellerAmount || 0, orderStatus: s.status, timeline: s.timeline || [], payoutStatus: s.payoutStatus, transferStatus: s.payoutTransferStatus, transferReference: s.payoutTransferReference || "", transferFailureReason: s.payoutTransferFailureReason || "", receivedAt: s.receivedAt || null, paidAt: s.payoutPaidAt, createdAt: s.createdAt })),
     payoutDestination: destination,
   });
 });
