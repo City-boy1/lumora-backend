@@ -222,15 +222,15 @@ exports.getPayoutReadiness = asyncHandler(async (req, res) => {
     modeMatches,
     automatedPayoutsEnabled: enabled,
     businessRegistered,
-    canAttemptTransfers: enabled && modeMatches && businessRegistered,
+    canAttemptTransfers: enabled && modeMatches && (keyMode === "test" || businessRegistered),
     emailConfigured: Boolean(process.env.BREVO_API_KEY && process.env.MAIL_FROM_EMAIL),
     webhookSecretConfigured: Boolean(process.env.PAYSTACK_SECRET_KEY),
     approvedRecipients: destinations,
     eligibleSellerOrders: eligible,
     transfersProcessing: processing,
     transfersNeedingReview: needsReview,
-    note: !businessRegistered
-      ? "Transfers are locked until the Paystack business registration requirement is confirmed."
+    note: keyMode === "live" && !businessRegistered
+      ? "Live transfers are locked until Paystack business registration is confirmed."
       : enabled && modeMatches
         ? `Automated transfers are enabled in ${keyMode.toUpperCase()} mode. Only use test recipients and test balances until live approval.`
         : "Transfers are currently locked. Configure the matching test-mode settings before testing seller payouts.",
