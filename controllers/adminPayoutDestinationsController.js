@@ -33,7 +33,7 @@ exports.listPayoutDestinationsForReview = asyncHandler(async (req, res) => {
       accountLast4: row.accountLast4,
       status: row.status,
       manualReviewStatus: row.manualReviewStatus || "not_reviewed",
-      providerVerifiedAt: row.providerVerifiedAt || null,
+      providerVerifiedAt: row.providerVerifiedAt || null,\n      recipientRegistrationStatus: row.recipientRegistrationStatus || "not_started",\n      recipientRegistrationStartedAt: row.recipientRegistrationStartedAt || null,
       submittedAt: row.updatedBySellerAt,
       reviewedAt: row.reviewedAt || null,
       reviewReason: row.reviewReason || "",
