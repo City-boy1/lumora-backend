@@ -621,6 +621,19 @@ exports.initiateOrderRefund = asyncHandler(async (req, res) => {
       ? providerStatus
       : "processing";
     await exports.applyRefundEvent(refund.reference, state, response);
+    try {
+      await Notification.create({
+        recipient: current.buyer,
+        type: "general",
+        title: "Your refund is being processed",
+        message: "A refund of GHS " + amount.toFixed(2) + " for the cancelled " + (targetSub.store?.name || "seller") + " portion of order " + order.orderNumber + " has been submitted. We will notify you when Paystack confirms the money has been returned.",
+        link: "/orders/" + String(id),
+        isRead: false,
+        relatedOrder: id,
+      });
+    } catch (notificationError) {
+      console.error("refund submitted notification failed:", notificationError.message);
+    }
     await logAudit(req, {
       action: "refund_initiated", targetType: "order", targetId: id,
       targetLabel: `Order ${order.orderNumber}`, reason,
