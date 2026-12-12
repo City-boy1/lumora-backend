@@ -70,6 +70,7 @@ const subOrderSchema = new Schema(
     payoutTransferStatus: { type: String, enum: ["not_started", "initiating", "processing", "success", "test_success", "failed", "needs_review"], default: "not_started", index: true },
     payoutTransferAttemptedAt: { type: Date, default: null },
     payoutTransferProviderId: { type: String, default: "" },
+    payoutTransferDomain: { type: String, enum: ["test", "live", ""], default: "" },
     payoutTransferFailureReason: { type: String, default: "", maxlength: 300 },
     payoutTransferUpdatedAt: { type: Date, default: null },
     payoutPaidAt: { type: Date, default: null },
