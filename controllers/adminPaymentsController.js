@@ -304,6 +304,61 @@ exports.recordSellerPayoutPaid = asyncHandler(async (req, res) => {
 });
 
 
+// PATCH /api/admin/sub-orders/:id/payout/return-to-eligible
+// This is only for a queued external payout that has NOT been sent.
+// The admin must explicitly confirm that no transfer was made.
+exports.returnSellerPayoutToEligible = asyncHandler(async (req, res) => {
+  const id = requireObjectId(req.params.id, "sub-order id");
+  if (req.body?.confirmNotSent !== true) {
+    throw new HttpError(400, "Confirm that no external transfer has been sent before returning this payout.");
+  }
+
+  const sub = await SubOrder.findById(id).lean();
+  if (!sub) throw new HttpError(404, "Seller order not found.");
+  if (sub.payoutStatus !== "queued" || sub.payoutTransferReference) {
+    throw new HttpError(409, "Only an unsent queued payout with no transfer reference can be returned.");
+  }
+
+  const order = await ShopOrder.findById(sub.order)
+    .select("orderNumber payment.status payment.refundStatus")
+    .lean();
+  if (!order || order.payment?.status !== "paid" ||
+      !["none", "failed", "partially_refunded"].includes(order.payment?.refundStatus) ||
+      sub.status !== "delivered" || !sub.receivedAt ||
+      await Dispute.exists({ subOrder: id, status: "open" })) {
+    throw new HttpError(409, "This payout is no longer eligible. Review its payment, delivery, refund and dispute status.");
+  }
+
+  const updated = await SubOrder.findOneAndUpdate(
+    {
+      _id: id,
+      payoutStatus: "queued",
+      payoutTransferReference: { $in: ["", null] },
+      status: "delivered",
+      receivedAt: { $ne: null },
+    },
+    { $set: { payoutStatus: "eligible" } },
+    { returnDocument: "after" }
+  ).lean();
+  if (!updated) throw new HttpError(409, "Payout changed. Refresh the settlement queue.");
+
+  await logAudit(req, {
+    action: "seller_payout_returned_to_eligible",
+    targetType: "subOrder",
+    targetId: id,
+    targetLabel: `Order ${order.orderNumber}`,
+    reason: "Admin confirmed that no external transfer had been sent.",
+    meta: {
+      seller: String(sub.seller),
+      sellerAmount: Math.max(0, Number(sub.sellerAmount || 0) - Number(sub.refundedSellerAmount || 0)),
+      confirmedNotSent: true,
+    },
+  });
+
+  res.json({ ok: true, payoutStatus: updated.payoutStatus });
+});
+
+
 // POST /api/admin/orders/:id/refunds — initiate a full or partial Paystack refund.
 exports.initiateOrderRefund = asyncHandler(async (req, res) => {
   const id = requireObjectId(req.params.id, "order id");
