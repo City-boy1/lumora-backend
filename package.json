@@ -9,7 +9,7 @@
   "scripts": {
     "start": "node server",
     "dev": "nodemon server",
-    "check": "node --check server.js && node --check jobs/orderJobs.js && node --check services/cancelService.js && node --check services/paymentService.js && node --check controllers/ordersController.js && node --check controllers/sellerOrdersController.js && node --check controllers/paymentController.js && node --check controllers/adminPaymentsController.js && node --check services/refundAllocation.js",
+    "check": "node --check server.js && node --check jobs/orderJobs.js && node --check services/cancelService.js && node --check services/paymentService.js && node --check controllers/ordersController.js && node --check controllers/sellerOrdersController.js && node --check controllers/paymentController.js && node --check controllers/adminPaymentsController.js && node --check services/refundAllocation.js && node --check controllers/sellerPayoutDestinationController.js && node --check controllers/sellerSettlementsController.js && node --check services/payoutDestinationCrypto.js && node --check models/sellerPayoutDestination.js",
     "test": "node --test tests/*.test.js"
   },
   "dependencies": {
