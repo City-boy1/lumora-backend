@@ -389,12 +389,14 @@ const updateProduct = async (req, res) => {
     await product.save();
     if (req.file && oldImage) removeImageFile(oldImage);
 
+    const payoutSetupRequired = req.user?.role === "seller" && !(await hasConfirmedSellerPayoutDestination(getUserId(req)));
     await product.populate("category", "name slug");
 
         if (!wasPending && req.user?.role !== "admin") await notifyProductSubmitted({ product, edited: true });
 
     return res.status(200).json({
       message: "Product updated and submitted for approval",
+      payoutSetupRequired,
       product,
     });
   } catch (err) {
