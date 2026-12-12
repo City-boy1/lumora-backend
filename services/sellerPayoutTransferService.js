@@ -1,0 +1,123 @@
+const crypto = require("crypto");
+const ShopOrder = require("../models/shopOrder");
+const SubOrder = require("../models/subOrder");
+const Dispute = require("../models/dispute");
+const SellerPayoutDestination = require("../models/sellerPayoutDestination");
+const { initiateSellerTransfer, verifySellerTransfer } = require("./paymentService");
+
+const ENABLED = () => process.env.PAYSTACK_AUTOMATED_PAYOUTS_ENABLED === "true";
+
+function minorUnits(amount) {
+  const value = Math.round(Number(amount) * 100);
+  if (!Number.isSafeInteger(value) || value < 1) throw new Error("Seller payout amount is invalid.");
+  return value;
+}
+
+async function eligibleSnapshot(subOrderId) {
+  const sub = await SubOrder.findById(subOrderId).lean();
+  if (!sub || sub.payoutStatus !== "eligible" || sub.status !== "delivered" || !sub.receivedAt) return null;
+  const [order, destination, dispute] = await Promise.all([
+    ShopOrder.findById(sub.order).select("payment.status payment.refundStatus").lean(),
+    SellerPayoutDestination.findOne({ seller: sub.seller }).select("+paystackRecipientCode").lean(),
+    Dispute.exists({ subOrder: sub._id, status: "open" }),
+  ]);
+  if (!order || order.payment?.status !== "paid" ||
+      !["none", "failed", "partially_refunded"].includes(order.payment?.refundStatus || "none") ||
+      dispute || !destination || destination.status !== "verified" ||
+      destination.manualReviewStatus !== "approved" ||
+      destination.recipientRegistrationStatus !== "created" ||
+      !destination.paystackRecipientCode) return null;
+  const net = Math.max(0, Number(sub.sellerAmount || 0) - Number(sub.refundedSellerAmount || 0));
+  if (net <= 0) return null;
+  return { sub, destination, amount: minorUnits(net) };
+}
+
+// Initiate once. An ambiguous API result is never blindly retried: the stable
+// reference is persisted first and must be reconciled with Paystack.
+async function initiateEligibleSellerPayout(subOrderId) {
+  if (!ENABLED()) return { skipped: true, reason: "Automated payouts are disabled by configuration." };
+  const snapshot = await eligibleSnapshot(subOrderId);
+  if (!snapshot) return { skipped: true, reason: "Payout is not eligible or the seller destination is not approved." };
+
+  const reference = `lumora-${String(snapshot.sub._id).toLowerCase()}-${crypto.randomBytes(6).toString("hex")}`;
+  const claim = await SubOrder.findOneAndUpdate({
+    _id: snapshot.sub._id,
+    payoutStatus: "eligible",
+    payoutTransferStatus: "not_started",
+    payoutTransferReference: "",
+    status: "delivered",
+    receivedAt: { $ne: null },
+  }, {
+    $set: {
+      payoutStatus: "queued",
+      payoutTransferStatus: "initiating",
+      payoutTransferReference: reference,
+      payoutTransferAttemptedAt: new Date(),
+      payoutTransferUpdatedAt: new Date(),
+      payoutTransferFailureReason: "",
+    },
+  }, { new: true });
+  if (!claim) return { skipped: true, reason: "Another worker claimed this payout or it is no longer eligible." };
+
+  try {
+    const result = await initiateSellerTransfer({
+      amount: snapshot.amount,
+      recipientCode: snapshot.destination.paystackRecipientCode,
+      reference,
+      reason: `LUMORA seller settlement ${String(snapshot.sub._id)}`,
+    });
+    const status = String(result?.status || "").toLowerCase();
+    const next = ["success", "successful"].includes(status) ? "success"
+      : ["failed", "reversed"].includes(status) ? "failed" : "processing";
+    await SubOrder.updateOne(
+      { _id: claim._id, payoutTransferReference: reference, payoutTransferStatus: "initiating" },
+      { $set: {
+        payoutTransferStatus: next,
+        payoutTransferProviderId: result?.transfer_code || (result?.id != null ? String(result.id) : ""),
+        payoutTransferUpdatedAt: new Date(),
+        ...(next === "success" ? { payoutStatus: "paid", payoutPaidAt: new Date(), payoutNote: "Confirmed by Paystack transfer response." } : {}),
+        ...(next === "failed" ? { payoutStatus: "eligible", payoutTransferFailureReason: String(result?.reason || "Paystack reported transfer failure.").slice(0, 300) } : {}),
+      } }
+    );
+    return { initiated: true, reference, status: next };
+  } catch (error) {
+    // Request may have reached Paystack despite a timeout. Leave the payout
+    // locked for verification; never generate a second reference automatically.
+    await SubOrder.updateOne(
+      { _id: claim._id, payoutTransferReference: reference, payoutTransferStatus: "initiating" },
+      { $set: {
+        payoutTransferStatus: "needs_review",
+        payoutTransferUpdatedAt: new Date(),
+        payoutTransferFailureReason: "Paystack response was uncertain. Reconcile this exact reference before retrying.",
+      } }
+    );
+    return { initiated: false, needsReview: true, reference };
+  }
+}
+
+async function reconcileSellerPayout(subOrderId) {
+  const sub = await SubOrder.findById(subOrderId).select("payoutTransferReference payoutTransferStatus payoutStatus").lean();
+  if (!sub?.payoutTransferReference || !["initiating", "processing", "needs_review"].includes(sub.payoutTransferStatus)) {
+    return { reconciled: false, reason: "No uncertain or processing transfer exists." };
+  }
+  const transfer = await verifySellerTransfer(sub.payoutTransferReference);
+  const status = String(transfer?.status || "").toLowerCase();
+  if (["success", "successful"].includes(status)) {
+    await SubOrder.updateOne({ _id: subOrderId, payoutTransferReference: sub.payoutTransferReference }, {
+      $set: { payoutTransferStatus: "success", payoutStatus: "paid", payoutPaidAt: new Date(), payoutTransferUpdatedAt: new Date(), payoutTransferFailureReason: "" },
+    });
+    return { reconciled: true, status: "success" };
+  }
+  if (["failed", "reversed"].includes(status)) {
+    await SubOrder.updateOne({ _id: subOrderId, payoutTransferReference: sub.payoutTransferReference }, {
+      $set: { payoutTransferStatus: "failed", payoutStatus: "eligible", payoutTransferUpdatedAt: new Date(), payoutTransferFailureReason: String(transfer?.reason || status).slice(0, 300) },
+    });
+    return { reconciled: true, status: "failed" };
+  }
+  await SubOrder.updateOne({ _id: subOrderId, payoutTransferReference: sub.payoutTransferReference }, {
+    $set: { payoutTransferStatus: "processing", payoutTransferUpdatedAt: new Date() },
+  });
+  return { reconciled: true, status: "processing" };
+}
+
+module.exports = { initiateEligibleSellerPayout, reconcileSellerPayout };
