@@ -2,6 +2,7 @@ const mongoose = require("mongoose");
 const ShopOrder = require("../models/shopOrder");
 const SubOrder = require("../models/subOrder");
 const SellerPayoutDestination = require("../models/sellerPayoutDestination");
+const { decrypt } = require("../services/payoutDestinationCrypto");
 const crypto = require("crypto");
 const { createRefund, retryRefund, listRefundBanks, resolveBankAccount, fetchRefundByReference, fetchRefundById } = require("../services/paymentService");
 const { asyncHandler, oneOf, parsePage, optionalQueryText, escapeRegex } = require("../utils/validate");
@@ -451,6 +452,8 @@ exports.recordSellerPayoutPaid = asyncHandler(async (req, res) => {
   const sub = await SubOrder.findById(id).lean();
   if (!sub) throw new HttpError(404, "Seller order not found");
   if (!["eligible", "queued"].includes(sub.payoutStatus)) throw new HttpError(409, "Only an eligible or queued payout can be marked paid.");
+  const destination = await SellerPayoutDestination.findOne({ seller: sub.seller }).select("status sellerConfirmedAt").lean();
+  if (!destination || destination.status !== "confirmed" || !destination.sellerConfirmedAt) throw new HttpError(409, "Seller payout details have not been confirmed.");
   const order = await ShopOrder.findById(sub.order).select("orderNumber payment.status payment.refundStatus").lean();
   if (!order || order.payment?.status !== "paid" || !["none", "failed", "partially_refunded"].includes(order.payment?.refundStatus) ||
       sub.status !== "delivered" || !sub.receivedAt ||
@@ -470,6 +473,7 @@ exports.recordSellerPayoutPaid = asyncHandler(async (req, res) => {
     reason: note,
     meta: { seller: String(sub.seller), sellerAmount: Math.max(0, Number(sub.sellerAmount || 0) - Number(sub.refundedSellerAmount || 0)), refundedSellerAmount: Number(sub.refundedSellerAmount || 0), transferReference, paidAt: now },
   });
+  await require("../utils/financeNotify").notifyFinance({ subOrderId: id, stage: "payout_manual_success" });
   await require("../utils/financeNotify").notifyFinance({ subOrderId: id, stage: "payout_manual_success" });
   res.json({ ok: true, payoutStatus: updated.payoutStatus, transferReference, paidAt: now });
 });
