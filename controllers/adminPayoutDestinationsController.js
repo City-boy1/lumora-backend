@@ -1,14 +1,17 @@
 const mongoose = require("mongoose");
 const SellerPayoutDestination = require("../models/sellerPayoutDestination");
-const User = require("../models/user");
 const { logAudit } = require("../utils/audit");
 const { asyncHandler, HttpError, requireObjectId, requireText, parsePage, oneOf } = require("../utils/validate");
 
 exports.listPayoutDestinationsForReview = asyncHandler(async (req, res) => {
   const page = parsePage(req.query.page);
-  const status = oneOf(req.query.status, ["pending_verification", "verified", "rejected"], "status") || "pending_verification";
+  const status = oneOf(req.query.status, ["pending_verification", "verified", "rejected", "manual_review_approved", "manual_review_rejected"], "status") || "pending_verification";
   const limit = 20;
-  const filter = { status };
+  const filter = status === "manual_review_approved"
+    ? { manualReviewStatus: "approved" }
+    : status === "manual_review_rejected"
+      ? { manualReviewStatus: "rejected" }
+      : { status };
   const [rows, total] = await Promise.all([
     SellerPayoutDestination.find(filter)
       .sort({ updatedBySellerAt: 1, _id: 1 })
@@ -50,7 +53,6 @@ exports.reviewPayoutDestination = asyncHandler(async (req, res) => {
       reviewedBy: new mongoose.Types.ObjectId(req.user.id),
       reviewedAt: new Date(),
       reviewReason: reason,
-      verificationMethod: destination?.verificationMethod || null,
     } },
     { new: true, runValidators: true }
   ).populate({ path: "seller", select: "name email" }).lean();
