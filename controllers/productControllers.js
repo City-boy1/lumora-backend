@@ -282,12 +282,7 @@ const createProduct = async (req, res) => {
     const userId = getUserId(req);
     if (!userId) return fail(req, res, 401, "Authentication required");
 
-    if (req.user?.role === "seller" && !(await hasConfirmedSellerPayoutDestination(userId))) {
-      return res.status(409).json({
-        code: "SELLER_PAYOUT_SETUP_REQUIRED",
-        message: "Add and confirm your payout details before publishing products. You are responsible for entering the correct account holder name and account number.",
-      });
-    }
+    const payoutSetupRequired = req.user?.role === "seller" && !(await hasConfirmedSellerPayoutDestination(userId));
 
     if (!req.file) return fail(req, res, 400, "A product image is required");
 
@@ -328,6 +323,7 @@ const createProduct = async (req, res) => {
 
     return res.status(201).json({
       message: "Product submitted successfully and is awaiting approval",
+      payoutSetupRequired,
       product,
     });
   } catch (err) {
@@ -342,15 +338,6 @@ const updateProduct = async (req, res) => {
   try {
     const product = await loadManagedProduct(req, res);
     if (!product) return;
-
-    // Editing a product sends it back through approval, so sellers must still
-    // have a verified payout destination before they can republish it.
-    if (req.user?.role === "seller" && !(await hasConfirmedSellerPayoutDestination(getUserId(req)))) {
-      return res.status(409).json({
-        code: "SELLER_PAYOUT_SETUP_REQUIRED",
-        message: "Confirm your payout details before updating and resubmitting products for approval.",
-      });
-    }
 
     const { title, description, category } = req.body;
 
