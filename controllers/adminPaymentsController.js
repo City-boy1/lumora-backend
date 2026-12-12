@@ -73,6 +73,7 @@ exports.listPaymentOversight = asyncHandler(async (req, res) => {
       { $unwind: "$parent" },
       { $match: { "parent.payment.status": "paid" } },
       { $addFields: {
+        _sellerRefundable: { $max: [0, { $subtract: ["$subtotal", { $ifNull: ["$refundedSubtotal", 0] }] }] },
         _activeRefunds: { $filter: {
           input: { $ifNull: ["$parent.refunds", []] }, as: "refund",
           cond: { $in: ["$$refund.status", ["pending", "processing", "needs_attention", "pending_review"]] },
@@ -88,7 +89,7 @@ exports.listPaymentOversight = asyncHandler(async (req, res) => {
         } } },
       } },
       { $addFields: {
-        _remaining: { $max: [0, { $subtract: ["$subtotal", { $add: [{ $ifNull: ["$refundedSubtotal", 0] }, "$_reservedForThisSub"] }] }] },
+        _remaining: { $max: [0, { $subtract: ["$_sellerRefundable", "$_reservedForThisSub"] }] },
       } },
       { $match: { $or: [{ _remaining: { $gt: 0 } }, { _reservedForThisSub: { $gt: 0 } }] } },
       { $group: { _id: null, amount: { $sum: { $add: ["$_remaining", "$_reservedForThisSub"] } }, count: { $sum: 1 } } },
