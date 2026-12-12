@@ -28,7 +28,7 @@ const sellerPayoutDestinationSchema = new mongoose.Schema({
   reviewedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
   reviewedAt: { type: Date, default: null },
   reviewReason: { type: String, default: "", maxlength: 500 },
-  verificationMethod: { type: String, enum: ["paystack_bank_resolve", "manual_admin_review", "seller_phone_otp", null], default: null },
+  verificationMethod: { type: String, enum: ["paystack_bank_resolve", "provider_name_match", "manual_admin_review", "seller_phone_otp", null], default: null },
 }, { timestamps: true });
 
 module.exports = mongoose.model("SellerPayoutDestination", sellerPayoutDestinationSchema);
