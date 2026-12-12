@@ -123,7 +123,7 @@ exports.listPaymentOversight = asyncHandler(async (req, res) => {
 
   const subOrders = orders.length
     ? await SubOrder.find({ order: { $in: orders.map((order) => order._id) } })
-        .select("order seller store subtotal sellerAmount platformFee payoutStatus status receivedAt")
+        .select("order seller store subtotal sellerAmount platformFee refundedSubtotal refundedSellerAmount refundedPlatformFee payoutStatus status receivedAt")
         .populate("seller", "name email")
         .lean()
     : [];
@@ -138,6 +138,10 @@ exports.listPaymentOversight = asyncHandler(async (req, res) => {
       subtotal: sub.subtotal || 0,
       platformFee: sub.platformFee || 0,
       sellerAmount: sub.sellerAmount || 0,
+      refundedSubtotal: Number(sub.refundedSubtotal || 0),
+      refundedSellerAmount: Number(sub.refundedSellerAmount || 0),
+      refundedPlatformFee: Number(sub.refundedPlatformFee || 0),
+      sellerNetAfterRefunds: Math.max(0, Number(sub.sellerAmount || 0) - Number(sub.refundedSellerAmount || 0)),
       payoutStatus: sub.payoutStatus || "not_ready",
       orderStatus: sub.status || "placed",
       receivedAt: sub.receivedAt || null,
@@ -170,7 +174,25 @@ exports.listPaymentOversight = asyncHandler(async (req, res) => {
         refundedAmount: Number(order.payment?.refundedAmount || 0),
         refundReservedAmount: Number(order.payment?.refundReservedAmount || 0),
         refundableAmount: Math.max(0, Math.round((Number(order.grandTotal || 0) - Number(order.payment?.refundedAmount || 0) - Number(order.payment?.refundReservedAmount || 0)) * 100) / 100),
-        refunds: (order.refunds || []).map((refund) => ({ reference: refund.reference, paystackRefundId: refund.paystackRefundId || "", amount: refund.amount, status: refund.status, reason: refund.reason, adminNote: refund.adminNote, initiatedAt: refund.initiatedAt, processedAt: refund.processedAt })),
+        refunds: (order.refunds || []).map((refund) => ({
+          reference: refund.reference,
+          paystackRefundId: refund.paystackRefundId || "",
+          amount: refund.amount,
+          status: refund.status,
+          reason: refund.reason,
+          adminNote: refund.adminNote,
+          initiatedAt: refund.initiatedAt,
+          processedAt: refund.processedAt,
+          deliveryAmount: Number(refund.deliveryAmount || 0),
+          sellerAllocations: (refund.sellerAllocations || []).map((allocation) => ({
+            subOrder: allocation.subOrder,
+            seller: allocation.seller,
+            storeName: allocation.storeName,
+            amount: Number(allocation.amount || 0),
+            sellerAmount: Number(allocation.sellerAmount || 0),
+            platformFee: Number(allocation.platformFee || 0),
+          })),
+        })),
       },
       createdAt: order.createdAt,
     })),
