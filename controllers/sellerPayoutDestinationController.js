@@ -108,11 +108,11 @@ exports.saveMyPayoutDestination = async (req, res) => {
       method, providerName, accountNameEncrypted: encrypt(accountName),
       accountNumberEncrypted: encrypt(accountNumber),
       accountLast4: accountNumber.slice(-4),
-      status: "pending_verification", updatedBySellerAt: new Date(),
+      status: "pending_verification", manualReviewStatus: "not_reviewed", verificationMethod: null, reviewedBy: null, reviewedAt: null, reviewReason: "", providerVerifiedAt: null, updatedBySellerAt: new Date(),
     };
     const destination = await SellerPayoutDestination.findOneAndUpdate(
       { seller: req.user.id },
-      { $set: payload, $setOnInsert: { seller: req.user.id } },
+      { $set: payload, $unset: { providerCode: 1, paystackRecipientCode: 1, pendingResolvedNameEncrypted: 1, pendingResolvedNumberEncrypted: 1, pendingResolvedAt: 1 }, $setOnInsert: { seller: req.user.id } },
       { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true }
     ).select("-accountNameEncrypted -accountNumberEncrypted").lean();
     res.json({ message: "Payout destination saved securely. It is pending verification and cannot yet be used for a payout.", destination: mask(destination) });
