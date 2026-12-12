@@ -19,6 +19,17 @@ const orderSchema = new Schema(
       reference: { type: String, required: true },
       paystackRefundId: { type: String, default: "" },
       amount: { type: Number, required: true, min: 0 },
+      // Explicit allocation of each refund across seller product value and delivery.
+      // These are accounting snapshots; the buyer still receives one Paystack refund.
+      sellerAllocations: [{
+        subOrder: { type: Schema.Types.ObjectId, ref: "SubOrder", required: true },
+        seller: { type: Schema.Types.ObjectId, ref: "User" },
+        storeName: { type: String, default: "" },
+        amount: { type: Number, required: true, min: 0 },
+        sellerAmount: { type: Number, default: 0, min: 0 },
+        platformFee: { type: Number, default: 0, min: 0 },
+      }],
+      deliveryAmount: { type: Number, default: 0, min: 0 },
       currency: { type: String, default: "GHS" },
       status: { type: String, enum: ["pending", "processing", "needs_attention", "processed", "failed", "pending_review"], default: "pending" },
       reason: { type: String, default: "", maxlength: 300 },
