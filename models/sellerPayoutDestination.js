@@ -9,6 +9,10 @@ const sellerPayoutDestinationSchema = new mongoose.Schema({
   accountLast4: { type: String, required: true },
   status: { type: String, enum: ["pending_verification", "verified", "rejected"], default: "pending_verification", index: true },
   updatedBySellerAt: { type: Date, default: Date.now },
+  reviewedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+  reviewedAt: { type: Date, default: null },
+  reviewReason: { type: String, default: "", maxlength: 500 },
+  verificationMethod: { type: String, enum: ["manual_admin_review", null], default: null },
 }, { timestamps: true });
 
 module.exports = mongoose.model("SellerPayoutDestination", sellerPayoutDestinationSchema);
