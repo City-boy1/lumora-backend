@@ -5,7 +5,11 @@ const { listPayoutProviders } = require("../services/paymentService");
 
 const clean = (value, max = 100) => typeof value === "string" ? value.trim().slice(0, max) : "";
 const PAYOUT_EDIT_LOCK_MS = 7 * 24 * 60 * 60 * 1000;
-const GHANA_MOBILE_NETWORKS = ["MTN", "Telecel", "AT"];
+const GHANA_MOBILE_NETWORKS = [
+  { name: "MTN", label: "MTN Mobile Money" },
+  { name: "Telecel", label: "Telecel Cash" },
+  { name: "AT", label: "AT Money" },
+];
 const getNextEditableAt = (doc) => {
   const lastUpdated = doc.updatedBySellerAt || doc.updatedAt;
   return lastUpdated ? new Date(new Date(lastUpdated).getTime() + PAYOUT_EDIT_LOCK_MS) : null;
@@ -28,7 +32,7 @@ const mask = (doc) => ({
 exports.getMyPayoutProviders = async (req, res) => {
   const method = clean(req.query?.method, 20);
   if (!["bank", "mobile_money"].includes(method)) return res.status(400).json({ message: "Choose bank or Mobile Money." });
-  if (method === "mobile_money") return res.json({ providers: GHANA_MOBILE_NETWORKS.map((name) => ({ name, code: "" })) });
+  if (method === "mobile_money") return res.json({ providers: GHANA_MOBILE_NETWORKS.map((network) => ({ name: network.name, label: network.label, code: "" })) });
   const providers = await listPayoutProviders({ method: "bank" });
   res.json({ providers: providers.map(({ name, code }) => ({ name, code })) });
 };
@@ -51,7 +55,7 @@ exports.saveMyPayoutDestination = async (req, res) => {
   }
   if (!["bank", "mobile_money"].includes(method)) return res.status(400).json({ message: "Choose bank or Mobile Money." });
   if (providerName.length < 2) return res.status(400).json({ message: "Choose your bank or Mobile Money network." });
-  if (method === "mobile_money" && !GHANA_MOBILE_NETWORKS.includes(providerName)) return res.status(400).json({ message: "Choose a supported Ghana mobile network." });
+  if (method === "mobile_money" && !GHANA_MOBILE_NETWORKS.some((network) => network.name === providerName)) return res.status(400).json({ message: "Choose a supported Ghana mobile network." });
   if (method === "bank") {
     if (!providerCode) return res.status(400).json({ message: "Choose a bank from the list." });
     const banks = await listPayoutProviders({ method: "bank" });
