@@ -19,8 +19,8 @@ async function refreshRefundBlockedPayouts(orderId) {
   const openDisputes = await Dispute.find({ subOrder: { $in: subs.map((sub) => sub._id) }, status: "open" })
     .select("subOrder").lean();
   const disputed = new Set(openDisputes.map((row) => String(row.subOrder)));
-  const canRelease = order.payment?.status === "paid" &&
-    ["none", "failed", "partially_refunded"].includes(order.payment?.refundStatus);
+  // A refund on another seller sub-order must not block this seller's payout.
+  const canRelease = order.payment?.status === "paid";
   for (const sub of subs) {
     const net = Math.max(0, Number(sub.sellerAmount || 0) - Number(sub.refundedSellerAmount || 0));
     const eligible = canRelease && sub.status === "delivered" && !!sub.receivedAt &&
@@ -425,7 +425,7 @@ exports.queueSellerPayout = asyncHandler(async (req, res) => {
   const order = await ShopOrder.findById(sub.order).select("orderNumber payment.status payment.refundStatus").lean();
   if (!order) throw new HttpError(404, "Parent order not found");
   if (sub.payoutStatus !== "eligible" || sub.status !== "delivered" || !sub.receivedAt ||
-      order.payment?.status !== "paid" || !["none", "failed", "partially_refunded"].includes(order.payment?.refundStatus) ||
+      order.payment?.status !== "paid" || sub.status === "cancelled" ||
       await Dispute.exists({ subOrder: id, status: "open" })) {
     throw new HttpError(409, "This seller payout is not eligible to be queued. Check delivery, payment, refund and dispute status.");
   }
@@ -455,7 +455,7 @@ exports.recordSellerPayoutPaid = asyncHandler(async (req, res) => {
   const destination = await SellerPayoutDestination.findOne({ seller: sub.seller }).select("status sellerConfirmedAt").lean();
   if (!destination || destination.status !== "confirmed" || !destination.sellerConfirmedAt) throw new HttpError(409, "Seller payout details have not been confirmed.");
   const order = await ShopOrder.findById(sub.order).select("orderNumber payment.status payment.refundStatus").lean();
-  if (!order || order.payment?.status !== "paid" || !["none", "failed", "partially_refunded"].includes(order.payment?.refundStatus) ||
+  if (!order || order.payment?.status !== "paid" ||
       sub.status !== "delivered" || !sub.receivedAt ||
       await Dispute.exists({ subOrder: id, status: "open" })) {
     throw new HttpError(409, "This payout is blocked by payment, refund, delivery or dispute status.");
@@ -539,6 +539,7 @@ exports.initiateOrderRefund = asyncHandler(async (req, res) => {
   const rawAmount = String(req.body?.amount ?? "").trim();
   if (!/^\d+(?:\.\d{1,2})?$/.test(rawAmount)) throw new HttpError(400, "Enter a valid refund amount with no more than two decimal places.");
   const amount = Number(rawAmount);
+  const targetSubOrderId = req.body?.subOrderId ? requireObjectId(req.body.subOrderId, "seller order id") : null;
   const reason = requireText(req.body?.reason, { min: 3, max: 300, label: "Refund reason" });
   const adminNote = req.body?.adminNote == null || String(req.body.adminNote).trim() === "" ? "" : requireText(String(req.body.adminNote).trim(), { min: 1, max: 500, label: "Admin note" });
   if (!Number.isFinite(amount) || amount <= 0) {
@@ -551,12 +552,12 @@ exports.initiateOrderRefund = asyncHandler(async (req, res) => {
     throw new HttpError(409, "Only a successfully paid Paystack order can be refunded.");
   }
   const subs = await SubOrder.find({ order: id }).select("seller store subtotal sellerAmount platformFee refundedSubtotal refundedSellerAmount refundedPlatformFee payoutStatus status").lean();
-  if (subs.some((sub) => ["queued", "paid"].includes(sub.payoutStatus))) {
-    throw new HttpError(409, "A seller payout is already queued or recorded. Resolve the payout before refunding this order.");
-  }
-  if (subs.some((sub) => sub.payoutStatus === "paid")) {
-    throw new HttpError(409, "A seller payout has already been made. This refund needs manual finance review.");
-  }
+  if (!targetSubOrderId) throw new HttpError(400, "Choose the cancelled seller order that this refund belongs to.");
+  const targetSub = subs.find((sub) => String(sub._id) === String(targetSubOrderId));
+  if (!targetSub || targetSub.status !== "cancelled") throw new HttpError(409, "Only a cancelled seller order can be refunded from this screen.");
+  if (["queued", "paid"].includes(targetSub.payoutStatus)) throw new HttpError(409, "This seller order already has a payout queued or recorded. It needs manual finance review.");
+  const targetRefundable = Math.max(0, Math.round((Number(targetSub.subtotal || 0) - Number(targetSub.refundedSubtotal || 0)) * 100) / 100);
+  if (amount > targetRefundable) throw new HttpError(409, "The refund exceeds the remaining amount for this cancelled seller order.");
 
   const current = await ShopOrder.findOneAndUpdate(
     {
@@ -581,7 +582,7 @@ exports.initiateOrderRefund = asyncHandler(async (req, res) => {
       $push: { refunds: {
         reference: `LUM-REF-${String(id)}-${crypto.randomBytes(6).toString("hex")}`,
         amount,
-        ...buildRefundAllocation({ order, subs, amount }),
+        ...buildRefundAllocation({ order, subs, amount, targetSubOrderId }),
         currency: "GHS",
         status: "pending",
         reason,
