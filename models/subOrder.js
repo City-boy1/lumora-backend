@@ -53,6 +53,8 @@ const subOrderSchema = new Schema(
     },
     deliveredAt: Date,
     receivedAt: Date,
+    receivedBy: { type: String, enum: ["buyer", "system"], default: null },
+    autoReceivedAt: { type: Date, default: null },
     sellerAmount: { type: Number, default: 0, min: 0 },
     platformFee: { type: Number, default: 0, min: 0 },
     payoutStatus: {
