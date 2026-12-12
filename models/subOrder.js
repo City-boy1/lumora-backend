@@ -53,6 +53,7 @@ const subOrderSchema = new Schema(
     },
     deliveredAt: Date,
     receivedAt: Date,
+    stockReleasedAt: { type: Date, default: null },
     receivedBy: { type: String, enum: ["buyer", "system"], default: null },
     autoReceivedAt: { type: Date, default: null },
     sellerAmount: { type: Number, default: 0, min: 0 },
@@ -73,6 +74,7 @@ subOrderSchema.index({ order: 1 });
 subOrderSchema.index({ buyer: 1, createdAt: -1 });
 subOrderSchema.index({ seller: 1, status: 1, createdAt: -1 });
 subOrderSchema.index({ status: 1, createdAt: 1 }); // auto-cancel job
+subOrderSchema.index({ payoutTransferReference: 1 }, { unique: true, partialFilterExpression: { payoutTransferReference: { $type: "string", $gt: "" } } });
 subOrderSchema.index({ "cancelRequest.status": 1, "cancelRequest.requestedAt": 1 }); // auto-approve job
 
 module.exports = mongoose.models.SubOrder || mongoose.model("SubOrder", subOrderSchema);
