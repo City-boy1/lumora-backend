@@ -2,7 +2,7 @@ const mongoose = require("mongoose");
 const SellerPayoutDestination = require("../models/sellerPayoutDestination");
 const { logAudit } = require("../utils/audit");
 const { decrypt } = require("../services/payoutDestinationCrypto");
-const { listTransferRecipients, fetchTransferRecipient } = require("../services/paymentService");
+const { listTransferRecipients } = require("../services/paymentService");
 const { asyncHandler, HttpError, requireObjectId, requireText, parsePage, oneOf } = require("../utils/validate");
 
 exports.listPayoutDestinationsForReview = asyncHandler(async (req, res) => {
