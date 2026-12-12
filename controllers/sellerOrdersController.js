@@ -78,6 +78,10 @@ const row = (s, order, buyer, dispute) => ({
     receivedBy: s.receivedBy || null,
     payoutPaidAt: s.payoutPaidAt || null,
     payoutTransferReference: s.payoutTransferReference || "",
+    payoutTransferStatus: s.payoutTransferStatus || "not_started",
+    payoutTransferAttemptedAt: s.payoutTransferAttemptedAt || null,
+    payoutTransferUpdatedAt: s.payoutTransferUpdatedAt || null,
+    payoutTransferFailureReason: s.payoutTransferFailureReason || "",
   },
   payment: {
     status: order?.payment?.status || "unknown",
