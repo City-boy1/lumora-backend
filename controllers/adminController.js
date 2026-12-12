@@ -25,7 +25,8 @@ const slugify = (s) =>
 const cleanName = (raw) => (typeof raw === "string" ? raw.trim().replace(/\s+/g, " ") : "");
 
 const cleanImageUrl = (raw) => {
-  if (raw === undefined || raw === null || raw === "") return "";
+  if (raw === undefined) return undefined;
+  if (raw === null || raw === "") return "";
   if (typeof raw !== "string" || raw.trim().length > 2000) return null;
   try {
     const parsed = new URL(raw.trim());
@@ -40,7 +41,7 @@ const resolveCategoryImage = async (req, previous = "") => {
   }
   const supplied = cleanImageUrl(req.body?.imageUrl);
   if (supplied === null) throw Object.assign(new Error("Enter a valid public image URL beginning with https:// or http://."), { statusCode: 400 });
-  return supplied;
+  return supplied === undefined ? previous : supplied;
 };
 
 
@@ -278,6 +279,7 @@ const deleteCategory = async (req, res) => {
 
     const category = await Category.findByIdAndDelete(req.params.id);
     if (!category) return res.status(404).json({ message: "Category not found" });
+    if (category.imageUrl && category.imageUrl.startsWith("/uploads/categories/")) await deleteFile(category.imageUrl);
 
     await logAudit(req, {
       action: "category_deleted",
