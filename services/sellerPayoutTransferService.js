@@ -3,6 +3,7 @@ const ShopOrder = require("../models/shopOrder");
 const SubOrder = require("../models/subOrder");
 const Dispute = require("../models/dispute");
 const SellerPayoutDestination = require("../models/sellerPayoutDestination");
+const User = require("../models/user");
 const { initiateSellerTransfer, verifySellerTransfer } = require("./paymentService");
 
 const ENABLED = () => {
@@ -23,17 +24,18 @@ function minorUnits(amount) {
 async function eligibleSnapshot(subOrderId) {
   const sub = await SubOrder.findById(subOrderId).lean();
   if (!sub || sub.payoutStatus !== "eligible" || sub.status !== "delivered" || !sub.receivedAt) return null;
-  const [order, destination, dispute] = await Promise.all([
+  const [order, destination, dispute, seller] = await Promise.all([
     ShopOrder.findById(sub.order).select("payment.status payment.refundStatus").lean(),
     SellerPayoutDestination.findOne({ seller: sub.seller }).select("+paystackRecipientCode").lean(),
     Dispute.exists({ subOrder: sub._id, status: "open" }),
+    User.findById(sub.seller).select("email").lean(),
   ]);
   if (!order || order.payment?.status !== "paid" ||
       !["none", "failed", "partially_refunded"].includes(order.payment?.refundStatus || "none") ||
       dispute || !destination || destination.status !== "verified" ||
       destination.manualReviewStatus !== "approved" ||
       destination.recipientRegistrationStatus !== "created" ||
-      !destination.paystackRecipientCode) return null;
+      !destination.paystackRecipientCode || !seller?.email) return null;
   const net = Math.max(0, Number(sub.sellerAmount || 0) - Number(sub.refundedSellerAmount || 0));
   if (net <= 0) return null;
   return { sub, destination, amount: minorUnits(net) };
@@ -127,6 +129,76 @@ async function initiateEligibleSellerPayout(subOrderId) {
   }
 }
 
+
+async function retryFailedSellerPayout(subOrderId) {
+  if (!ENABLED()) return { skipped: true, reason: "Automated payouts are disabled for the configured Paystack mode." };
+  const previous = await SubOrder.findById(subOrderId).lean();
+  if (!previous || previous.payoutTransferStatus !== "failed" || previous.payoutStatus !== "eligible" || !previous.payoutTransferReference) {
+    return { skipped: true, reason: "Only a confirmed failed transfer can be retried." };
+  }
+  const snapshot = await eligibleSnapshot(subOrderId);
+  if (!snapshot) return { skipped: true, reason: "Payout eligibility, seller email or approved destination must be rechecked first." };
+  const verified = await verifySellerTransfer(previous.payoutTransferReference);
+  const providerStatus = String(verified?.status || "").toLowerCase();
+  if (!["failed", "reversed", "abandoned", "rejected", "blocked"].includes(providerStatus)) {
+    return { skipped: true, reason: "Paystack has not confirmed that the previous transfer failed. No retry was sent." };
+  }
+  const claim = await SubOrder.findOneAndUpdate({
+    _id: subOrderId,
+    payoutStatus: "eligible",
+    payoutTransferStatus: "failed",
+    payoutTransferReference: previous.payoutTransferReference,
+  }, {
+    $set: {
+      payoutStatus: "queued",
+      payoutTransferStatus: "initiating",
+      payoutTransferAttemptedAt: new Date(),
+      payoutTransferUpdatedAt: new Date(),
+      payoutTransferFailureReason: "",
+    },
+  }, { new: true });
+  if (!claim) return { skipped: true, reason: "Another admin or worker changed this payout. Refresh and retry later." };
+  try {
+    const result = await initiateSellerTransfer({
+      amount: snapshot.amount,
+      recipientCode: snapshot.destination.paystackRecipientCode,
+      reference: previous.payoutTransferReference,
+      reason: `LUMORA seller settlement retry ${String(snapshot.sub._id)}`,
+    });
+    const status = String(result?.status || "").toLowerCase();
+    let next = ["success", "successful"].includes(status) ? "success"
+      : ["failed", "reversed", "abandoned", "rejected", "blocked"].includes(status) ? "failed"
+      : ["otp", "received"].includes(status) ? "awaiting_approval" : "processing";
+    if (next === "success") {
+      const check = await verifySellerTransfer(previous.payoutTransferReference);
+      next = ["success", "successful"].includes(String(check?.status || "").toLowerCase())
+        ? (process.env.PAYSTACK_AUTOMATED_PAYOUTS_MODE === "test" ? "test_success" : "success")
+        : "processing";
+    }
+    await SubOrder.updateOne({ _id: subOrderId, payoutTransferReference: previous.payoutTransferReference, payoutTransferStatus: "initiating" }, {
+      $set: {
+        payoutTransferStatus: next,
+        payoutTransferUpdatedAt: new Date(),
+        ...(next === "success" ? { payoutStatus: "paid", payoutPaidAt: new Date() } : {}),
+        ...(next === "test_success" ? { payoutStatus: "test_completed", payoutNote: "Paystack test transfer succeeded. No real money was transferred." } : {}),
+        ...(next === "failed" ? { payoutStatus: "eligible", payoutTransferFailureReason: String(result?.reason || "Paystack reported transfer failure.").slice(0, 300) } : {}),
+        ...(next === "awaiting_approval" ? { payoutTransferFailureReason: "Paystack requires additional approval." } : {}),
+      },
+    });
+    const { notifyFinance } = require("../utils/financeNotify");
+    if (next === "success") await notifyFinance({ subOrderId, stage: "payout_success" });
+    else if (next === "test_success") await notifyFinance({ subOrderId, stage: "payout_test_success" });
+    else if (next === "failed" || next === "awaiting_approval") await notifyFinance({ subOrderId, stage: "payout_failed", reason: result?.reason || "Transfer needs review." });
+    else await notifyFinance({ subOrderId, stage: "payout_processing" });
+    return { initiated: true, reference: previous.payoutTransferReference, status: next };
+  } catch (error) {
+    await SubOrder.updateOne({ _id: subOrderId, payoutTransferReference: previous.payoutTransferReference, payoutTransferStatus: "initiating" }, {
+      $set: { payoutTransferStatus: "needs_review", payoutTransferUpdatedAt: new Date(), payoutTransferFailureReason: "Retry response uncertain. Reconcile this same Paystack reference before another retry." },
+    });
+    return { initiated: false, needsReview: true, reference: previous.payoutTransferReference };
+  }
+}
+
 async function reconcileSellerPayout(subOrderId) {
   const sub = await SubOrder.findById(subOrderId).select("payoutTransferReference payoutTransferStatus payoutStatus").lean();
   if (!sub?.payoutTransferReference) return { reconciled: false, reason: "No transfer reference exists." };
@@ -187,4 +259,4 @@ async function reconcileSellerPayoutByReference(reference) {
   return reconcileSellerPayout(sub._id);
 }
 
-module.exports = { initiateEligibleSellerPayout, reconcileSellerPayout, reconcileSellerPayoutByReference };
+module.exports = { initiateEligibleSellerPayout, retryFailedSellerPayout, reconcileSellerPayout, reconcileSellerPayoutByReference };
