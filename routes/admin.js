@@ -20,6 +20,7 @@ const { listPaymentOversight, listSellerPayouts, queueSellerPayout, recordSeller
 const { listSellerOpenOrders, adminCancelSubOrder } = require("../controllers/adminOrdersController");
 const { listDeletionRequests, resolveDeletionRequest } = require("../controllers/adminDeletionsController");
 const { listPayoutDestinationsForReview, reviewPayoutDestination, reconcilePayoutRecipient } = require("../controllers/adminPayoutDestinationsController");
+const { listUsers, getUserDetail } = require("../controllers/adminUsersController");
 
 // Everything under /api/admin is admin-only.
 router.use(verifyAccessToken, allowedRoles("admin"));
@@ -66,6 +67,9 @@ router.get("/categories", getCategoriesAdmin);
 router.post("/categories", uploadCategoryImage, createCategory);
 router.put("/categories/:id", uploadCategoryImage, updateCategory);
 router.delete("/categories/:id", deleteCategory);
+
+router.get("/users", listUsers);
+router.get("/users/:id", getUserDetail);
 
 router.get("/sellers", listSellers);
 router.patch("/sellers/:storeId/suspend", sellerWriteLimiter, suspendSeller);
