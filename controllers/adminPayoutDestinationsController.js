@@ -1,7 +1,7 @@
 const mongoose = require("mongoose");
 const SellerPayoutDestination = require("../models/sellerPayoutDestination");
 const { logAudit } = require("../utils/audit");
-const { decrypt } = require("../services/payoutDestinationCrypto");
+const { decrypt, encrypt } = require("../services/payoutDestinationCrypto");
 const { listTransferRecipients } = require("../services/paymentService");
 const { asyncHandler, HttpError, requireObjectId, requireText, parsePage, oneOf } = require("../utils/validate");
 
@@ -20,7 +20,7 @@ exports.listPayoutDestinationsForReview = asyncHandler(async (req, res) => {
     SellerPayoutDestination.find(filter)
       .sort({ updatedBySellerAt: 1, _id: 1 })
       .skip((page - 1) * limit).limit(limit)
-      .select("seller method providerName accountLast4 status manualReviewStatus recipientRegistrationStatus recipientRegistrationStartedAt updatedBySellerAt reviewedAt reviewReason verificationMethod providerVerifiedAt")
+      .select("seller method providerName accountLast4 status manualReviewStatus recipientRegistrationStatus recipientRegistrationStartedAt updatedBySellerAt reviewedAt reviewReason verificationMethod providerVerifiedAt ownershipMatchStatus identityVerifiedAt identityVerificationMethod +providerResolvedNameEncrypted")
       .populate({ path: "seller", select: "name email" }).lean(),
     SellerPayoutDestination.countDocuments(filter),
   ]);
@@ -40,6 +40,10 @@ exports.listPayoutDestinationsForReview = asyncHandler(async (req, res) => {
       reviewedAt: row.reviewedAt || null,
       reviewReason: row.reviewReason || "",
       verificationMethod: row.verificationMethod || null,
+      ownershipMatchStatus: row.ownershipMatchStatus || "pending",
+      identityVerifiedAt: row.identityVerifiedAt || null,
+      identityVerificationMethod: row.identityVerificationMethod || null,
+      providerResolvedAccountName: row.providerResolvedNameEncrypted ? decrypt(row.providerResolvedNameEncrypted) : null,
     })),
     pagination: { page, pages: Math.max(1, Math.ceil(total / limit)), total, limit },
   });
@@ -106,7 +110,7 @@ exports.reconcilePayoutRecipient = asyncHandler(async (req, res) => {
       recipientRegistrationStatus: "created",
       paystackRecipientCode: recipient.recipient_code,
       providerVerifiedAt: destination.method === "bank" ? (destination.providerVerifiedAt || new Date()) : destination.providerVerifiedAt,
-      ...(destination.method === "bank" ? { status: "verified", verificationMethod: "paystack_bank_resolve" } : {}),
+      ...(destination.method === "bank" ? { status: "verified", verificationMethod: "paystack_bank_resolve", providerResolvedNameEncrypted: encrypt(accountName), ownershipMatchStatus: "pending" } : {}),
     },
   });
   if (update.modifiedCount !== 1) throw new HttpError(409, "Destination changed during reconciliation. Refresh and try again.");
@@ -127,10 +131,26 @@ exports.reviewPayoutDestination = asyncHandler(async (req, res) => {
   const action = oneOf(req.body?.action, ["approve", "reject"], "review action");
   if (!action) throw new HttpError(400, "Choose approve or reject.");
   const reason = requireText(req.body?.reason, { min: 5, max: 500, label: "Review reason" });
-  const current = await SellerPayoutDestination.findById(id).select("status method verificationMethod recipientRegistrationStatus paystackRecipientCode").lean();
+  const current = await SellerPayoutDestination.findById(id).select("status method verificationMethod recipientRegistrationStatus paystackRecipientCode +providerResolvedNameEncrypted").lean();
   if (!current || !["pending_verification", "verified"].includes(current.status)) throw new HttpError(409, "This payout destination is no longer available for review.");
   if (action === "approve" && (current.recipientRegistrationStatus !== "created" || !current.paystackRecipientCode)) {
     throw new HttpError(409, "Register and reconcile the Paystack recipient before approving this destination.");
+  }
+  let identityLegalName = "";
+  let identityMethod = "";
+  let evidenceReference = "";
+  if (action === "approve") {
+    identityLegalName = requireText(req.body?.identityLegalName, { min: 3, max: 120, label: "Verified legal name" });
+    identityMethod = oneOf(req.body?.identityVerificationMethod, ["government_id", "third_party_kyc", "in_person"], "identity verification method");
+    evidenceReference = requireText(req.body?.identityEvidenceReference, { min: 6, max: 100, label: "Evidence reference" });
+    if (!identityMethod) throw new HttpError(400, "Select the identity verification method.");
+    if (current.method === "bank") {
+      const resolvedName = current.providerResolvedNameEncrypted ? decrypt(current.providerResolvedNameEncrypted) : "";
+      const normalize = (value) => String(value || "").normalize("NFKD").toLowerCase().replace(/[^a-z0-9]/g, "");
+      if (!resolvedName || normalize(resolvedName) !== normalize(identityLegalName)) {
+        throw new HttpError(409, "The verified legal name does not match Paystack's bank account name. This destination cannot be approved.");
+      }
+    }
   }
   const nextStatus = action === "reject" ? "rejected" : "verified";
   const destination = await SellerPayoutDestination.findOneAndUpdate(
@@ -138,6 +158,13 @@ exports.reviewPayoutDestination = asyncHandler(async (req, res) => {
     { $set: {
       status: nextStatus,
       manualReviewStatus: action === "approve" ? "approved" : "rejected",
+      ...(action === "approve" ? {
+        identityLegalNameEncrypted: encrypt(identityLegalName),
+        identityVerifiedAt: new Date(),
+        identityVerificationMethod: identityMethod,
+        identityEvidenceReference: evidenceReference,
+        ownershipMatchStatus: "matched",
+      } : { ownershipMatchStatus: "mismatch" }),
       ...(action === "approve" && current.method === "mobile_money" ? { verificationMethod: "manual_admin_review" } : {}),
       reviewedBy: new mongoose.Types.ObjectId(req.user.id),
       reviewedAt: new Date(),
@@ -153,10 +180,10 @@ exports.reviewPayoutDestination = asyncHandler(async (req, res) => {
     targetId: destination._id,
     targetLabel: destination.seller?.email || destination.providerName,
     reason,
-    meta: { method: destination.method, providerName: destination.providerName, accountLast4: destination.accountLast4, verificationMethod: destination.verificationMethod || "manual_admin_review" },
+    meta: { method: destination.method, providerName: destination.providerName, accountLast4: destination.accountLast4, verificationMethod: destination.verificationMethod || "manual_admin_review", identityVerificationMethod: identityMethod || null, identityEvidenceReference: evidenceReference || null, ownershipMatchStatus: action === "approve" ? "matched" : "mismatch" },
   });
   res.json({
-    message: action === "approve" ? "Destination approved after manual review. Automated payouts still depend on the separate payout feature switch." : "Destination rejected.",
+    message: action === "approve" ? "Identity evidence recorded and destination ownership matched. Payout eligibility is still checked again before every transfer." : "Destination rejected and blocked from payouts.",
     destination: { id: String(destination._id), status: destination.status, reviewedAt: destination.reviewedAt, reviewReason: destination.reviewReason },
   });
 });
