@@ -67,8 +67,12 @@ async function initiateEligibleSellerPayout(subOrderId) {
       reason: `LUMORA seller settlement ${String(snapshot.sub._id)}`,
     });
     const status = String(result?.status || "").toLowerCase();
-    const next = ["success", "successful"].includes(status) ? "success"
+    let next = ["success", "successful"].includes(status) ? "success"
       : ["failed", "reversed"].includes(status) ? "failed" : "processing";
+    if (next === "success") {
+      const verified = await verifySellerTransfer(reference);
+      next = ["success", "successful"].includes(String(verified?.status || "").toLowerCase()) ? "success" : "processing";
+    }
     await SubOrder.updateOne(
       { _id: claim._id, payoutTransferReference: reference, payoutTransferStatus: "initiating" },
       { $set: {
