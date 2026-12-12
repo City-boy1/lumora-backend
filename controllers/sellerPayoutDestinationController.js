@@ -1,9 +1,11 @@
 const SellerPayoutDestination = require("../models/sellerPayoutDestination");
 const { encrypt, decrypt } = require("../services/payoutDestinationCrypto");
 const { logAudit } = require("../utils/audit");
+const { listPayoutProviders } = require("../services/paymentService");
 
 const clean = (value, max = 100) => typeof value === "string" ? value.trim().slice(0, max) : "";
 const PAYOUT_EDIT_LOCK_MS = 7 * 24 * 60 * 60 * 1000;
+const GHANA_MOBILE_NETWORKS = ["MTN", "Telecel", "AT"];
 const getNextEditableAt = (doc) => {
   const lastUpdated = doc.updatedBySellerAt || doc.updatedAt;
   return lastUpdated ? new Date(new Date(lastUpdated).getTime() + PAYOUT_EDIT_LOCK_MS) : null;
@@ -22,6 +24,14 @@ const mask = (doc) => ({
   canEdit: !getNextEditableAt(doc) || getNextEditableAt(doc).getTime() <= Date.now(),
 });
 
+exports.getMyPayoutProviders = async (req, res) => {
+  const method = clean(req.query?.method, 20);
+  if (!["bank", "mobile_money"].includes(method)) return res.status(400).json({ message: "Choose bank or Mobile Money." });
+  if (method === "mobile_money") return res.json({ providers: GHANA_MOBILE_NETWORKS.map((name) => ({ name, code: "" })) });
+  const providers = await listPayoutProviders({ method: "bank" });
+  res.json({ providers: providers.map(({ name, code }) => ({ name, code })) });
+};
+
 exports.getMyPayoutDestination = async (req, res) => {
   const destination = await SellerPayoutDestination.findOne({ seller: req.user.id })
     .select("+accountNameEncrypted -accountNumberEncrypted").lean();
@@ -31,6 +41,7 @@ exports.getMyPayoutDestination = async (req, res) => {
 exports.saveMyPayoutDestination = async (req, res) => {
   const method = clean(req.body?.method, 20);
   const providerName = clean(req.body?.providerName, 100);
+  const providerCode = clean(req.body?.providerCode, 30);
   const accountName = clean(req.body?.accountName, 100);
   let accountNumber = clean(req.body?.accountNumber, 30).replace(/[ ()-]/g, "");
 
@@ -38,7 +49,13 @@ exports.saveMyPayoutDestination = async (req, res) => {
     return res.status(400).json({ message: "Please confirm that your payout details are correct and that you are responsible for any errors." });
   }
   if (!["bank", "mobile_money"].includes(method)) return res.status(400).json({ message: "Choose bank or Mobile Money." });
-  if (providerName.length < 2) return res.status(400).json({ message: "Enter your bank or Mobile Money network." });
+  if (providerName.length < 2) return res.status(400).json({ message: "Choose your bank or Mobile Money network." });
+  if (method === "mobile_money" && !GHANA_MOBILE_NETWORKS.includes(providerName)) return res.status(400).json({ message: "Choose a supported Ghana mobile network." });
+  if (method === "bank") {
+    if (!providerCode) return res.status(400).json({ message: "Choose a bank from the list." });
+    const banks = await listPayoutProviders({ method: "bank" });
+    if (!banks.some((bank) => bank.name === providerName && bank.code === providerCode)) return res.status(400).json({ message: "Choose a valid bank from the list." });
+  }
   if (accountName.length < 2) return res.status(400).json({ message: "Enter the account holder's name." });
 
   const existing = await SellerPayoutDestination.findOne({ seller: req.user.id })
@@ -64,6 +81,7 @@ exports.saveMyPayoutDestination = async (req, res) => {
   const payload = {
     method,
     providerName,
+    providerCode: method === "bank" ? providerCode : "",
     accountNameEncrypted: encrypt(accountName),
     accountNumberEncrypted: encrypt(accountNumber),
     accountLast4: accountNumber.slice(-4),
