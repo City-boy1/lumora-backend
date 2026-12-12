@@ -58,7 +58,7 @@ test("allocates one-pesewa rounding remainder deterministically across sellers",
     subs: tinySubs,
     amount: 0.02,
   });
-  assert.equal(result.sellerAllocations.reduce((sum, item) => Math.round(sum * 100) + Math.round(item.amount * 100), 0), 2);
+  assert.equal(result.sellerAllocations.reduce((sum, item) => sum + Math.round(item.amount * 100), 0), 2);
   assert.deepEqual(result.sellerAllocations.map((item) => item.amount), [0.01, 0.01]);
 });
 
