@@ -6,6 +6,7 @@ const { cancelSubOrder } = require("../services/cancelService");
 const { REQUEST_AUTO_APPROVE_HOURS, AUTO_CANCEL_HOURS } = require("../utils/cancelReasons");
 const { notifyCancelRequestAnswered, notifyAutoCancelled } = require("../utils/cancelNotify");
 const { notifyReceiptAutoAccepted } = require("../utils/orderNotify");
+const { initiateEligibleSellerPayout } = require("../services/sellerPayoutTransferService");
 
 const HOUR = 60 * 60 * 1000;
 const EVERY_MS = 10 * 60 * 1000;
@@ -166,7 +167,24 @@ async function autoAcceptDelivered() {
     } else if (accepted) {
       const parent = await orderFor(sub);
       await notifyReceiptAutoAccepted({ order: parent, sub: accepted });
+      if (process.env.PAYSTACK_AUTOMATED_PAYOUTS_ENABLED === "true") {
+        await initiateEligibleSellerPayout(accepted._id);
+      }
     }
+  }
+}
+
+
+async function processEligibleSellerPayouts() {
+  if (process.env.PAYSTACK_AUTOMATED_PAYOUTS_ENABLED !== "true") return;
+  const eligible = await SubOrder.find({
+    payoutStatus: "eligible",
+    payoutTransferStatus: "not_started",
+    status: "delivered",
+    receivedAt: { $ne: null },
+  }).select("_id").sort({ receivedAt: 1 }).limit(BATCH).lean();
+  for (const sub of eligible) {
+    await initiateEligibleSellerPayout(sub._id);
   }
 }
 
@@ -180,6 +198,7 @@ async function runOrderJobs() {
     await autoCancelStale();
     await expireUnpaidCheckouts();
     await autoAcceptDelivered();
+    await processEligibleSellerPayouts();
   } catch (e) {
     console.error("order jobs failed:", e.message);
   } finally {
@@ -194,4 +213,4 @@ function start() {
   timer.unref?.();
 }
 
-module.exports = { start, runOrderJobs };
+module.exports = { start, runOrderJobs, processEligibleSellerPayouts };
