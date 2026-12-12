@@ -583,16 +583,14 @@ exports.initiateOrderRefund = asyncHandler(async (req, res) => {
       "payment.status": "paid",
       "payment.refundStatus": { $in: ["none", "failed", "pending_review", "processing", "needs_attention", "partially_refunded"] },
       refunds: { $not: { $elemMatch: { status: { $in: ["pending", "processing", "needs_attention", "pending_review"] }, "sellerAllocations.subOrder": targetSubOrderId } } },
-      $expr: {
-        $lte: [
-          { $add: [
-            { $ifNull: ["$payment.refundedAmount", 0] },
-            { $ifNull: ["$payment.refundReservedAmount", 0] },
-            amount,
-          ] },
-          "$grandTotal",
-        ],
-      },
+      $expr: { $lte: [
+        { $add: [
+          { $ifNull: ["$payment.refundedAmount", 0] },
+          { $ifNull: ["$payment.refundReservedAmount", 0] },
+          amount,
+        ] },
+        "$grandTotal",
+      ] },
     },
     {
       $inc: { "payment.refundReservedAmount": amount },
