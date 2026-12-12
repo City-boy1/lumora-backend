@@ -47,6 +47,37 @@ test("uses delivery balance only after remaining product value is exhausted", ()
   assert.equal(result.deliveryAmount, 5);
 });
 
+test("allocates one-pesewa rounding remainder deterministically across sellers", () => {
+  const tinySubs = [
+    { _id: "a", seller: "a", subtotal: 0.01, sellerAmount: 0.01, platformFee: 0 },
+    { _id: "b", seller: "b", subtotal: 0.01, sellerAmount: 0.01, platformFee: 0 },
+    { _id: "c", seller: "c", subtotal: 0.01, sellerAmount: 0.01, platformFee: 0 },
+  ];
+  const result = buildRefundAllocation({
+    order: { itemsTotal: 0.03, deliveryFee: 0, refunds: [] },
+    subs: tinySubs,
+    amount: 0.02,
+  });
+  assert.equal(result.sellerAllocations.reduce((sum, item) => Math.round(sum * 100) + Math.round(item.amount * 100), 0), 2);
+  assert.deepEqual(result.sellerAllocations.map((item) => item.amount), [0.01, 0.01]);
+});
+
+test("uses each seller's remaining balance after an earlier processed partial refund", () => {
+  const partiallyRefundedSubs = [
+    { ...subs[0], refundedSubtotal: 30, refundedSellerAmount: 25.5, refundedPlatformFee: 4.5 },
+    { ...subs[1], refundedSubtotal: 0, refundedSellerAmount: 0, refundedPlatformFee: 0 },
+  ];
+  const priorOrder = {
+    itemsTotal: 100,
+    deliveryFee: 0,
+    refunds: [{ status: "processed", sellerAllocations: [{ amount: 30 }], deliveryAmount: 0 }],
+  };
+  const result = buildRefundAllocation({ order: priorOrder, subs: partiallyRefundedSubs, amount: 70 });
+  assert.deepEqual(result.sellerAllocations.map((item) => item.amount), [30, 40]);
+  assert.deepEqual(result.sellerAllocations.map((item) => item.sellerAmount), [25.5, 34]);
+  assert.deepEqual(result.sellerAllocations.map((item) => item.platformFee), [4.5, 6]);
+});
+
 test("rejects refunds beyond remaining product and delivery value", () => {
   assert.throws(() => buildRefundAllocation({ order, subs, amount: 100.01 }), /exceeds the remaining/);
 });
