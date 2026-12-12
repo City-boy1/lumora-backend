@@ -14,7 +14,10 @@ const mask = (doc) => ({
   manualReviewStatus: doc.manualReviewStatus || "not_reviewed",
   verificationMethod: doc.verificationMethod || null,
   providerVerifiedAt: doc.providerVerifiedAt || null,
-  ownershipMatchStatus: doc.ownershipMatchStatus || "pending",\n  enteredAccountName: doc.enteredAccountName || "",\n  providerResolvedAccountName: doc.providerResolvedNameEncrypted ? decrypt(doc.providerResolvedNameEncrypted) : "",\n  confirmationRequired: doc.ownershipMatchStatus === "matched" && doc.status !== "verified",
+  ownershipMatchStatus: doc.ownershipMatchStatus || "pending",
+  enteredAccountName: doc.enteredAccountName || "",
+  providerResolvedAccountName: doc.providerResolvedNameEncrypted ? decrypt(doc.providerResolvedNameEncrypted) : "",
+  confirmationRequired: doc.ownershipMatchStatus === "matched" && doc.status !== "verified",
   verificationFailureReason: doc.verificationFailureReason || "",
   updatedAt: doc.updatedAt,
 });
