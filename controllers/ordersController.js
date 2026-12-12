@@ -573,6 +573,10 @@ exports.confirmReceived = asyncHandler(async (req, res) => {
     { returnDocument: "after" }
   ).lean();
   if (!updated && !sub.receivedAt) throw new HttpError(409, "This order changed. Refresh and try again.");
+  if (updated && updated.payoutStatus === "eligible" && process.env.PAYSTACK_AUTOMATED_PAYOUTS_ENABLED === "true") {
+    const { initiateEligibleSellerPayout } = require("../services/sellerPayoutTransferService");
+    await initiateEligibleSellerPayout(updated._id);
+  }
   return res.status(200).json({
     ok: true,
     receivedAt: updated?.receivedAt || sub.receivedAt,
