@@ -69,7 +69,7 @@ exports.registerMyMobileMoneyRecipient = async (req, res) => {
 };
 
 exports.verifyMyPayoutDestination = async (req, res) => {
-  const destination = await SellerPayoutDestination.findOne({ seller: req.user.id }).select("+accountNameEncrypted +accountNumberEncrypted");
+  const destination = await SellerPayoutDestination.findOne({ seller: req.user.id }).select("+accountNameEncrypted +accountNumberEncrypted +paystackRecipientCode");
   if (!destination || destination.status === "rejected") return res.status(404).json({ message: "Save an active payout destination first." });
   if (destination.recipientRegistrationStatus === "created" && destination.paystackRecipientCode) return res.json({ message: "Paystack recipient is already registered.", destination: mask(destination) });
   if (destination.method !== "bank") return res.status(409).json({ message: "Mobile Money recipient registration is not yet available in this verification step." });
