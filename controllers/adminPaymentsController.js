@@ -363,13 +363,30 @@ exports.listSellerPayouts = asyncHandler(async (req, res) => {
     .select("orderNumber payment.status payment.refundStatus payment.reference createdAt")
     .lean();
   const orderById = new Map(orders.map((order) => [String(order._id), order]));
-  const disputeRows = rows.length ? await Dispute.find({ subOrder: { $in: rows.map((row) => row._id) }, status: "open" }).select("subOrder").lean() : [];
+  const [disputeRows, destinations] = await Promise.all([
+    rows.length ? Dispute.find({ subOrder: { $in: rows.map((row) => row._id) }, status: "open" }).select("subOrder").lean() : [],
+    rows.length ? SellerPayoutDestination.find({ seller: { $in: [...new Set(rows.map((row) => String(row.seller?._id || row.seller)))] } })
+      .select("seller method providerName accountLast4 status sellerConfirmedAt +accountNameEncrypted +accountNumberEncrypted").lean() : [],
+  ]);
+  const destinationBySeller = new Map(destinations.map((destination) => [String(destination.seller), destination]));
   const disputed = new Set(disputeRows.map((row) => String(row.subOrder)));
   res.json({
     payouts: rows.map((row) => {
       const order = orderById.get(String(row.order));
       return {
         _id: row._id,
+        payoutDestination: (() => {
+          const destination = destinationBySeller.get(String(row.seller?._id || row.seller));
+          if (!destination) return null;
+          return {
+            method: destination.method,
+            providerName: destination.providerName,
+            accountName: decrypt(destination.accountNameEncrypted),
+            accountNumber: decrypt(destination.accountNumberEncrypted),
+            accountLast4: destination.accountLast4,
+            confirmed: destination.status === "confirmed" && !!destination.sellerConfirmedAt,
+          };
+        })(),
         orderNumber: order?.orderNumber || "",
         seller: { _id: row.seller?._id, name: row.seller?.name || "Seller", email: row.seller?.email || "" },
         store: row.store?.name || "Store",
@@ -433,7 +450,7 @@ exports.recordSellerPayoutPaid = asyncHandler(async (req, res) => {
   const note = req.body?.note === undefined ? "" : requireText(req.body.note, { min: 0, max: 300, label: "Note" });
   const sub = await SubOrder.findById(id).lean();
   if (!sub) throw new HttpError(404, "Seller order not found");
-  if (sub.payoutStatus !== "queued") throw new HttpError(409, "Only a queued payout can be marked paid.");
+  if (!["eligible", "queued"].includes(sub.payoutStatus)) throw new HttpError(409, "Only an eligible or queued payout can be marked paid.");
   const order = await ShopOrder.findById(sub.order).select("orderNumber payment.status payment.refundStatus").lean();
   if (!order || order.payment?.status !== "paid" || !["none", "failed", "partially_refunded"].includes(order.payment?.refundStatus) ||
       sub.status !== "delivered" || !sub.receivedAt ||
@@ -442,7 +459,7 @@ exports.recordSellerPayoutPaid = asyncHandler(async (req, res) => {
   }
   const now = new Date();
   const updated = await SubOrder.findOneAndUpdate(
-    { _id: id, payoutStatus: "queued", payoutTransferReference: { $in: ["", null] } },
+    { _id: id, payoutStatus: { $in: ["eligible", "queued"] }, payoutTransferReference: { $in: ["", null] } },
     { $set: { payoutStatus: "paid", payoutTransferReference: transferReference, payoutPaidAt: now, payoutNote: note } },
     { returnDocument: "after" }
   ).lean();
@@ -453,6 +470,7 @@ exports.recordSellerPayoutPaid = asyncHandler(async (req, res) => {
     reason: note,
     meta: { seller: String(sub.seller), sellerAmount: Math.max(0, Number(sub.sellerAmount || 0) - Number(sub.refundedSellerAmount || 0)), refundedSellerAmount: Number(sub.refundedSellerAmount || 0), transferReference, paidAt: now },
   });
+  await require("../utils/financeNotify").notifyFinance({ subOrderId: id, stage: "payout_manual_success" });
   res.json({ ok: true, payoutStatus: updated.payoutStatus, transferReference, paidAt: now });
 });
 
