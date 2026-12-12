@@ -169,7 +169,7 @@ function shapeOrder(o, subs) {
         reason: refund.reason || "",
         initiatedAt: refund.initiatedAt || null,
         processedAt: refund.processedAt || null,
-        sellerAmount: (refund.sellerAllocations || []).filter((allocation) => String(allocation.subOrder) === String(sub._id)).reduce((sum, allocation) => sum + Number(allocation.amount || 0), 0),
+        buyerRefundAmount: (refund.sellerAllocations || []).filter((allocation) => String(allocation.subOrder) === String(sub._id)).reduce((sum, allocation) => sum + Number(allocation.amount || 0), 0),
       })),
     })),
   };
