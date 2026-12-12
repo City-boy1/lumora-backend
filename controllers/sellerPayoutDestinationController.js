@@ -33,7 +33,7 @@ const { verifyMobileMoneyWallet } = require("../services/mobileMoneyNameVerifica
 
 const normalizeAccountName = (value) => String(value || "")
   .normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
-  .split(/\\s+/).filter(Boolean).sort().join(" ");
+  .split(/\s+/).filter(Boolean).sort().join(" ");
 
 async function verifyAndRegisterDestination(req, res) {
   const destination = await SellerPayoutDestination.findOne({ seller: req.user.id })
@@ -56,7 +56,7 @@ async function verifyAndRegisterDestination(req, res) {
       const provider = providers.find(item => item.name.toLowerCase() === destination.providerName.toLowerCase());
       if (!provider) return res.status(400).json({ message: "Choose a bank returned by the payment provider." });
       resolved = await resolveBankAccount({ accountNumber, bankCode: provider.code });
-      if (String(resolved.accountNumber).replace(/\\D/g, "") !== accountNumber.replace(/\\D/g, "")) {
+      if (String(resolved.accountNumber).replace(/\D/g, "") !== accountNumber.replace(/\D/g, "")) {
         return res.status(422).json({ message: "The bank provider returned a different account number. No recipient was created." });
       }
       recipientType = "ghipss";
