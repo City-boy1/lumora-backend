@@ -5,6 +5,52 @@ const { createRefund, retryRefund, listRefundBanks, resolveBankAccount, fetchRef
 const { asyncHandler, oneOf, parsePage, optionalQueryText, escapeRegex } = require("../utils/validate");
 
 const PAGE_SIZE = 25;
+
+// Allocate refund cents deterministically across seller product subtotals.
+// Delivery is kept separate and is allocated only after remaining product value.
+function allocateCents(totalCents, rows) {
+  const totalWeight = rows.reduce((sum, row) => sum + Math.max(0, Number(row.weightCents) || 0), 0);
+  if (!totalCents || !totalWeight || !rows.length) return rows.map(() => 0);
+  const parts = rows.map((row, index) => {
+    const exact = totalCents * Math.max(0, Number(row.weightCents) || 0) / totalWeight;
+    return { index, cents: Math.floor(exact), remainder: exact - Math.floor(exact) };
+  });
+  let left = totalCents - parts.reduce((sum, part) => sum + part.cents, 0);
+  parts.sort((a, b) => b.remainder - a.remainder || a.index - b.index);
+  for (let i = 0; i < left; i += 1) parts[i % parts.length].cents += 1;
+  parts.sort((a, b) => a.index - b.index);
+  return parts.map((part) => part.cents);
+}
+
+function buildRefundAllocation({ order, subs, amount }) {
+  const cents = Math.round(Number(amount) * 100);
+  const alreadyProductRefunded = (order.refunds || []).reduce((sum, refund) =>
+    sum + (refund.sellerAllocations || []).reduce((inner, allocation) => inner + Math.round(Number(allocation.amount || 0) * 100), 0), 0);
+  const remainingProductCents = Math.max(0, Math.round(Number(order.itemsTotal || 0) * 100) - alreadyProductRefunded);
+  const productCents = Math.min(cents, remainingProductCents);
+  const deliveryCents = cents - productCents;
+  const weights = subs.map((sub) => ({ weightCents: Math.max(0, Math.round(Number(sub.subtotal || 0) * 100)) }));
+  const sellerProductCents = allocateCents(productCents, weights);
+  const allocations = subs.map((sub, index) => {
+    const allocationCents = sellerProductCents[index];
+    const subtotalCents = Math.max(0, Math.round(Number(sub.subtotal || 0) * 100));
+    const sellerBaseCents = Math.max(0, Math.round(Number(sub.sellerAmount || 0) * 100));
+    const sellerRefundCents = subtotalCents
+      ? Math.min(allocationCents, Math.round(allocationCents * sellerBaseCents / subtotalCents))
+      : 0;
+    const feeRefundCents = allocationCents - sellerRefundCents;
+    return {
+      subOrder: sub._id,
+      seller: sub.seller,
+      storeName: sub.store?.name || "Store",
+      amount: allocationCents / 100,
+      sellerAmount: sellerRefundCents / 100,
+      platformFee: feeRefundCents / 100,
+    };
+  }).filter((allocation) => allocation.amount > 0);
+  return { sellerAllocations: allocations, deliveryAmount: deliveryCents / 100 };
+}
+
 const PAYMENT_STATUSES = ["pending", "paid", "failed", "cancelled", "refunded"];
 const REFUND_STATUSES = ["none", "pending_review", "processing", "needs_attention", "partially_refunded", "refunded", "failed"];
 
@@ -270,7 +316,7 @@ exports.initiateOrderRefund = asyncHandler(async (req, res) => {
   if (order.payment?.provider !== "paystack" || order.payment?.status !== "paid" || !order.payment?.reference) {
     throw new HttpError(409, "Only a successfully paid Paystack order can be refunded.");
   }
-  const subs = await SubOrder.find({ order: id }).select("payoutStatus sellerAmount status").lean();
+  const subs = await SubOrder.find({ order: id }).select("seller store subtotal sellerAmount platformFee payoutStatus status").lean();
   if (subs.some((sub) => ["queued", "paid"].includes(sub.payoutStatus))) {
     throw new HttpError(409, "A seller payout is already queued or recorded. Resolve the payout before refunding this order.");
   }
@@ -301,6 +347,7 @@ exports.initiateOrderRefund = asyncHandler(async (req, res) => {
       $push: { refunds: {
         reference: `LUM-REF-${String(id)}-${crypto.randomBytes(6).toString("hex")}`,
         amount,
+        ...buildRefundAllocation({ order, subs, amount }),
         currency: "GHS",
         status: "pending",
         reason,
@@ -429,7 +476,25 @@ exports.applyRefundEvent = async (reference, status, providerData = {}) => {
       { _id: updated._id },
       { $set: { "payment.refundStatus": remaining <= 0.005 ? "refunded" : hasActive ? "processing" : "partially_refunded", ...(remaining <= 0.005 ? { "payment.status": "refunded" } : {}) } }
     );
-    await SubOrder.updateMany({ order: updated._id, payoutStatus: { $nin: ["queued", "paid"] } }, { $set: { payoutStatus: "held" } });
+    // Apply the persisted seller allocation exactly once, after Paystack confirms
+    // the refund. The refund's terminal-state claim above is the idempotency gate.
+    for (const allocation of refund.sellerAllocations || []) {
+      await SubOrder.updateOne(
+        { _id: allocation.subOrder, order: updated._id },
+        {
+          $inc: {
+            refundedSubtotal: allocation.amount,
+            refundedSellerAmount: allocation.sellerAmount,
+            refundedPlatformFee: allocation.platformFee,
+          },
+          $set: { payoutStatus: "held" },
+        }
+      );
+    }
+    await SubOrder.updateMany(
+      { order: updated._id, payoutStatus: { $nin: ["queued", "paid"] } },
+      { $set: { payoutStatus: "held" } }
+    );
     const buyer = await User.findById(updated.buyer).select("_id").lean();
     if (buyer) {
       try {
