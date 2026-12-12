@@ -49,7 +49,7 @@ exports.listPayoutDestinationsForReview = asyncHandler(async (req, res) => {
 exports.reconcilePayoutRecipient = asyncHandler(async (req, res) => {
   const id = requireObjectId(req.params.id, "destination id");
   const destination = await SellerPayoutDestination.findById(id)
-    .select("+accountNameEncrypted +accountNumberEncrypted +paystackRecipientCode")
+    .select("+accountNameEncrypted +accountNumberEncrypted +pendingResolvedNameEncrypted +pendingResolvedNumberEncrypted +paystackRecipientCode")
     .lean();
   if (!destination) throw new HttpError(404, "Payout destination not found.");
   if (!["creating", "needs_review"].includes(destination.recipientRegistrationStatus)) {
@@ -60,8 +60,8 @@ exports.reconcilePayoutRecipient = asyncHandler(async (req, res) => {
     throw new HttpError(409, "Recipient registration is recent. Wait at least two minutes before reconciling.");
   }
 
-  const accountNumber = decrypt(destination.accountNumberEncrypted).replace(/\D/g, "");
-  const accountName = decrypt(destination.accountNameEncrypted);
+  const accountNumber = decrypt(destination.pendingResolvedNumberEncrypted || destination.accountNumberEncrypted).replace(/\D/g, "");
+  const accountName = decrypt(destination.pendingResolvedNameEncrypted || destination.accountNameEncrypted);
   const normalize = (value) => String(value || "").normalize("NFKD").toLowerCase().replace(/[^a-z0-9]/g, "");
   const matches = [];
   for (let page = 1; page <= 10; page += 1) {
