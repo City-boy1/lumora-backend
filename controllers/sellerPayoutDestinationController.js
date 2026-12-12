@@ -93,7 +93,6 @@ exports.saveMyPayoutDestination = async (req, res) => {
     // not verified through Paystack or manually approved by an admin.
     recipientRegistrationStatus: "not_started",
     paystackRecipientCode: "",
-    providerCode: "",
     ownershipMatchStatus: "pending",
     manualReviewStatus: "not_reviewed",
     verificationMethod: null,
