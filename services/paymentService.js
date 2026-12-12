@@ -132,6 +132,42 @@ async function retryRefund({ refundId, currency, accountNumber, bankId }) {
   });
 }
 
+
+async function listPayoutProviders({ method }) {
+  const type = method === "mobile_money" ? "mobile_money" : "ghipss";
+  const data = await requestPaystack(`/bank?currency=GHS&type=${type}&perPage=200`);
+  return (Array.isArray(data) ? data : [])
+    .filter((item) => item.active !== false && item.is_deleted !== true && !/bank of ghana/i.test(item.name || ""))
+    .map((item) => ({ name: String(item.name || ""), code: String(item.code || ""), type }))
+    .filter((item) => item.name && item.code);
+}
+
+async function createTransferRecipient({ type, name, accountNumber, bankCode, metadata = {} }) {
+  if (!["ghipss", "mobile_money"].includes(type)) throw new Error("Unsupported Ghana payout recipient type.");
+  if (!name || !accountNumber || !bankCode) throw new Error("Recipient details are incomplete.");
+  const data = await requestPaystack("/transferrecipient", {
+    method: "POST",
+    body: {
+      type,
+      name: String(name).slice(0, 100),
+      account_number: String(accountNumber),
+      bank_code: String(bankCode),
+      currency: "GHS",
+      description: "LUMORA seller settlement destination",
+      metadata,
+    },
+  });
+  if (!data?.recipient_code || data.active === false || data.is_deleted === true) {
+    throw new Error("Paystack did not return an active transfer recipient.");
+  }
+  return {
+    recipientCode: String(data.recipient_code),
+    recipientName: String(data.name || name),
+    active: data.active === true,
+    type: data.type,
+  };
+}
+
 async function verifyPayment(reference) {
   if (typeof reference !== "string" || reference.length < 10 || reference.length > 100) {
     throw new Error("Invalid payment reference.");
@@ -150,4 +186,4 @@ function verifyWebhookSignature(rawBody, headers = {}) {
   return received.length === expected.length && crypto.timingSafeEqual(expected, received);
 }
 
-module.exports = { createReference, startPayment, verifyPayment, createRefund, retryRefund, listRefundBanks, resolveBankAccount, fetchRefundByReference, fetchRefundById, verifyWebhookSignature };
+module.exports = { createReference, startPayment, verifyPayment, createRefund, retryRefund, listRefundBanks, resolveBankAccount, fetchRefundByReference, fetchRefundById, verifyWebhookSignature, listPayoutProviders, createTransferRecipient };
