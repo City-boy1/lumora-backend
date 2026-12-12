@@ -27,10 +27,6 @@ function buildRefundAllocation({ order, subs, amount, targetSubOrderId = null })
     sum + Math.round(Number(refund.deliveryAmount || 0) * 100), 0);
   const remainingProductCents = Math.max(0, Math.round(Number(order.itemsTotal || 0) * 100) - alreadyProductRefunded);
   const remainingDeliveryCents = Math.max(0, Math.round(Number(order.deliveryFee || 0) * 100) - alreadyDeliveryRefunded);
-  if (cents > remainingProductCents + remainingDeliveryCents) {
-    throw new HttpError(409, "The refund exceeds the remaining product and delivery balances.");
-  }
-
   const targetSub = targetSubOrderId
     ? subs.find((sub) => String(sub._id) === String(targetSubOrderId))
     : null;
@@ -40,6 +36,9 @@ function buildRefundAllocation({ order, subs, amount, targetSubOrderId = null })
     : remainingProductCents;
   if (targetSub && cents > targetRemainingCents) {
     throw new HttpError(409, "The refund exceeds the remaining amount for this cancelled seller order.");
+  }
+  if (!targetSub && cents > remainingProductCents + remainingDeliveryCents) {
+    throw new HttpError(409, "The refund exceeds the remaining product and delivery balances.");
   }
 
   const productCents = targetSub ? cents : Math.min(cents, remainingProductCents);
