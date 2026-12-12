@@ -42,7 +42,7 @@ function buildRefundAllocation({ order, subs, amount, targetSubOrderId = null })
     throw new HttpError(409, "The refund exceeds the remaining amount for this cancelled seller order.");
   }
 
-  const productCents = Math.min(cents, remainingProductCents);
+  const productCents = targetSub ? cents : Math.min(cents, remainingProductCents);
   const deliveryCents = targetSub ? 0 : cents - productCents;
   const allocationSubs = targetSub ? [targetSub] : subs;
   const weights = allocationSubs.map((sub) => ({
