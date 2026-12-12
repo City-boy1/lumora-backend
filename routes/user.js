@@ -24,6 +24,7 @@ router.get("/me/payout-providers", allowedRoles("seller"), saveLimiter, payoutDe
 router.get("/me/payout-destination", allowedRoles("seller"), payoutDestination.getMyPayoutDestination);
 router.put("/me/payout-destination", allowedRoles("seller"), saveLimiter, payoutDestination.saveMyPayoutDestination);
 router.post("/me/payout-destination/verify", allowedRoles("seller"), saveLimiter, payoutDestination.verifyMyPayoutDestination);
+router.post("/me/payout-destination/register-mobile-money", allowedRoles("seller"), saveLimiter, payoutDestination.registerMyMobileMoneyRecipient);
 router.post("/me/payout-destination/confirm", allowedRoles("seller"), saveLimiter, payoutDestination.confirmMyPayoutDestination);
 router.delete("/me/payout-destination", allowedRoles("seller"), saveLimiter, payoutDestination.deleteMyPayoutDestination);
 
