@@ -65,11 +65,13 @@ const approveProduct = async (req, res) => {
 
     const productOwner = await Product.findById(req.params.id).select("createdBy").lean();
     if (!productOwner) return res.status(404).json({ message: "Product not found" });
-    const payoutDestination = req.user?.role === "admin" && String(productOwner.createdBy) !== String(getUserId(req))
+    const ProductOwner = require("../models/user");
+    const owner = await ProductOwner.findById(productOwner.createdBy).select("role").lean();
+    const payoutDestination = owner?.role === "seller"
       ? await require("../models/sellerPayoutDestination").findOne({ seller: productOwner.createdBy })
         .select("status manualReviewStatus ownershipMatchStatus identityVerifiedAt recipientRegistrationStatus paystackRecipientCode providerVerifiedAt").lean()
       : null;
-    if (req.user?.role !== "admin" && (!payoutDestination || payoutDestination.status !== "verified" ||
+    if (owner?.role === "seller" && (!payoutDestination || payoutDestination.status !== "verified" ||
         payoutDestination.manualReviewStatus !== "approved" ||
         payoutDestination.ownershipMatchStatus !== "matched" ||
         !payoutDestination.identityVerifiedAt || !payoutDestination.providerVerifiedAt ||
