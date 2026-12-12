@@ -4,7 +4,7 @@ const router = express.Router();
 
 const { getMyProfile, updateMyProfile } = require("../controllers/userController");
 const payoutDestination = require("../controllers/sellerPayoutDestinationController");
-const { verifyAccessToken } = require("../middleware/authMiddleware");
+const { verifyAccessToken, allowedRoles } = require("../middleware/authMiddleware");
 const { uploadAvatar } = require("../middleware/uploadAvatar");
 
 const saveLimiter = rateLimit({
@@ -20,8 +20,8 @@ router.use(verifyAccessToken);
 
 router.get("/me", getMyProfile);
 router.patch("/me", saveLimiter, uploadAvatar, updateMyProfile);
-router.get("/me/payout-destination", payoutDestination.getMyPayoutDestination);
-router.put("/me/payout-destination", saveLimiter, payoutDestination.saveMyPayoutDestination);
-router.delete("/me/payout-destination", saveLimiter, payoutDestination.deleteMyPayoutDestination);
+router.get("/me/payout-destination", allowedRoles("seller"), payoutDestination.getMyPayoutDestination);
+router.put("/me/payout-destination", allowedRoles("seller"), saveLimiter, payoutDestination.saveMyPayoutDestination);
+router.delete("/me/payout-destination", allowedRoles("seller"), saveLimiter, payoutDestination.deleteMyPayoutDestination);
 
 module.exports = router;
