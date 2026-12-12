@@ -74,4 +74,34 @@ async function notifyCancelled({ order, sub, buyerId }) {
   }
 }
 
-module.exports = { notifyOrderPlaced, notifyCancelled };
+
+async function notifyReceiptAutoAccepted({ order, sub }) {
+  try {
+    const docs = [];
+    if (await allowed(sub.buyer, "orderUpdates")) {
+      docs.push({
+        recipient: sub.buyer,
+        type: "order_update",
+        title: "Delivery automatically accepted",
+        message: `The seven-day review period for order ${order.orderNumber} from ${sub.store?.name || "the seller"} ended without a report. Delivery was automatically accepted.`,
+        link: `/dashboard/orders?order=${order._id}`,
+        relatedOrder: order._id,
+      });
+    }
+    if (await allowed(sub.seller, "orderNotifications")) {
+      docs.push({
+        recipient: sub.seller,
+        type: "order_update",
+        title: "Order receipt accepted",
+        message: `The buyer's seven-day review period ended for order ${order.orderNumber}. Your seller allocation is now eligible for settlement review.`,
+        link: `/dashboard/sales?sub=${sub._id}`,
+        relatedOrder: order._id,
+      });
+    }
+    if (docs.length) await Notification.insertMany(docs, { ordered: false });
+  } catch (err) {
+    console.error("notifyReceiptAutoAccepted:", err);
+  }
+}
+
+module.exports = { notifyOrderPlaced, notifyCancelled, notifyReceiptAutoAccepted };
