@@ -136,8 +136,23 @@ function shapeOrder(o, subs) {
       paidAt: o.payment.paidAt,
       channel: o.payment.channel,
       refundStatus: o.payment.refundStatus,
+      refundedAmount: Number(o.payment.refundedAmount || 0),
+      refundReservedAmount: Number(o.payment.refundReservedAmount || 0),
       initializationStatus: o.payment.initializationStatus,
     } : null,
+    refunds: (o.refunds || []).map((refund) => ({
+      reference: refund.reference,
+      amount: Number(refund.amount || 0),
+      status: refund.status,
+      reason: refund.reason || "",
+      initiatedAt: refund.initiatedAt || null,
+      processedAt: refund.processedAt || null,
+      sellerAllocations: (refund.sellerAllocations || []).map((allocation) => ({
+        storeName: allocation.storeName || "Store",
+        amount: Number(allocation.amount || 0),
+      })),
+      deliveryAmount: Number(refund.deliveryAmount || 0),
+    })),
     status: deriveStatus(subs),
     subOrders: subs.map(shapeSub),
   };
