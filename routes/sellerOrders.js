@@ -4,6 +4,7 @@ const router = express.Router();
 
 const { listSellerOrders, updateStatus, respondCancelRequest } = require("../controllers/sellerOrdersController");
 const { replyToDispute } = require("../controllers/sellerDisputesController");
+const { listMySettlements } = require("../controllers/sellerSettlementsController");
 const { verifyAccessToken, allowedRoles } = require("../middleware/authMiddleware");
 
 const byUser = (req) => String(req.user.id);
@@ -20,6 +21,7 @@ const replyLimiter = rateLimit({
 router.use(verifyAccessToken, allowedRoles("seller", "admin"));
 
 router.get("/orders", listSellerOrders);
+router.get("/settlements", listMySettlements);
 router.patch("/orders/:id/status", statusLimiter, updateStatus);
 router.patch("/orders/:id/cancel-request", statusLimiter, respondCancelRequest);
 router.post("/disputes/:id/reply", allowedRoles("seller"), replyLimiter, replyToDispute);
