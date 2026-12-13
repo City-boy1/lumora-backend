@@ -494,6 +494,8 @@ exports.recordSellerPayoutPaid = asyncHandler(async (req, res) => {
       await Dispute.exists({ subOrder: id, status: { $in: ["open", "resolving_refund"] } })) {
     throw new HttpError(409, "This payout is blocked by payment, refund, delivery or dispute status.");
   }
+  const duplicateReference = await SubOrder.findOne({ payoutTransferReference: transferReference, _id: { $ne: id } }).select("_id").lean();
+  if (duplicateReference) throw new HttpError(409, "This MoMo or bank transaction reference is already recorded against another seller payout.");
   const now = new Date();
   const updated = await SubOrder.findOneAndUpdate(
     { _id: id, payoutStatus: { $in: ["eligible", "queued"] }, payoutTransferReference: { $in: ["", null] } },
