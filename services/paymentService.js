@@ -113,6 +113,11 @@ async function fetchRefundById(refundId) {
   return requestPaystack(`/refund/${encodeURIComponent(refundId)}`);
 }
 
+async function getPaystackBalance() {
+  const data = await requestPaystack("/balance");
+  return Array.isArray(data) ? data.map((item) => ({ currency: item.currency, balance: Number(item.balance || 0) / 100 })) : [];
+}
+
 async function listRefundBanks() {
   const data = await requestPaystack("/bank?country=ghana&currency=GHS&perPage=100");
   return (Array.isArray(data) ? data : []).filter((bank) => bank.active !== false && bank.is_deleted !== true)
@@ -269,4 +274,4 @@ function verifyWebhookSignature(rawBody, headers = {}) {
   return received.length === expected.length && crypto.timingSafeEqual(expected, received);
 }
 
-module.exports = { createReference, startPayment, verifyPayment, createRefund, retryRefund, listRefundBanks, resolveBankAccount, fetchRefundByReference, fetchRefundById, verifyWebhookSignature, listPayoutProviders, createTransferRecipient, createSellerSubaccount, fetchTransferRecipient, listTransferRecipients, initiateSellerTransfer, finalizeSellerTransfer, verifySellerTransfer };
+module.exports = { createReference, startPayment, verifyPayment, createRefund, retryRefund, getPaystackBalance, listRefundBanks, resolveBankAccount, fetchRefundByReference, fetchRefundById, verifyWebhookSignature, listPayoutProviders, createTransferRecipient, createSellerSubaccount, fetchTransferRecipient, listTransferRecipients, initiateSellerTransfer, finalizeSellerTransfer, verifySellerTransfer };
