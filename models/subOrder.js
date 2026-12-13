@@ -64,6 +64,8 @@ const subOrderSchema = new Schema(
     refundStatus: { type: String, enum: ["none", "processing", "needs_attention", "refunded", "failed"], default: "none", index: true },
     refundReference: { type: String, default: "", index: true },
     refundAmount: { type: Number, default: 0, min: 0 },
+    // Atomic guard used while a buyer dispute is being created/resolved.
+    disputeLock: { type: Boolean, default: false, index: true },
     payoutStatus: {
       type: String,
       enum: ["not_ready", "eligible", "queued", "paid", "held", "test_completed"],
