@@ -5,6 +5,7 @@ const uploadProductImage = require("../middleware/upload.js");
 
 const {
   getProducts,
+  getBestSellingProducts,
   getMyProducts,
   createProduct,
   updateProduct,
@@ -30,6 +31,7 @@ const reviewLimiter = rateLimit({
 });
 
 // Public
+router.get("/best-selling", getBestSellingProducts);
 router.get("/", getProducts);
 
 // Seller / admin (must come before "/:id")
