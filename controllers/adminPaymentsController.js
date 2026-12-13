@@ -1071,3 +1071,84 @@ exports.retryOrderRefund = asyncHandler(async (req, res) => {
   }
 });
 
+
+
+exports.recordManualRefundPaid = asyncHandler(async (req, res) => {
+  if (getPayoutMode() !== PAYOUT_MODES.STARTER_PIN) throw new HttpError(409, "Manual refund fallback is only available in STARTER_PIN mode.");
+  const { id } = req.params;
+  if (!mongoose.isValidObjectId(id)) throw new HttpError(400, "Invalid order id.");
+  const paystackRefundReference = String(req.body?.refundReference || "").trim();
+  const manualReference = String(req.body?.manualReference || "").trim();
+  const note = String(req.body?.note || "").trim();
+  if (!paystackRefundReference || paystackRefundReference.length > 120) throw new HttpError(400, "Choose the failed Paystack refund to replace.");
+  if (!/^[A-Za-z0-9_-]{4,120}$/.test(manualReference)) throw new HttpError(400, "Enter a valid MoMo or bank refund reference.");
+  if (note.length < 3 || note.length > 500) throw new HttpError(400, "Add a short note confirming the external refund.");
+
+  const order = await ShopOrder.findById(id).lean();
+  if (!order || !["paid", "partially_refunded"].includes(order.payment?.status)) throw new HttpError(409, "This order is not eligible for a manual refund.");
+  const failedRefund = (order.refunds || []).find((item) => item.reference === paystackRefundReference && item.status === "failed" && (item.provider || "paystack") === "paystack");
+  if (!failedRefund) throw new HttpError(409, "Only a confirmed failed Paystack refund can be replaced manually.");
+  if ((order.refunds || []).some((item) => ["pending", "processing", "needs_attention", "pending_review"].includes(item.status))) {
+    throw new HttpError(409, "Another refund is still active for this order. Reconcile it before recording a manual refund.");
+  }
+  const [duplicateRefund, duplicatePayout] = await Promise.all([
+    ShopOrder.exists({ "refunds.manualReference": manualReference }),
+    SubOrder.exists({ payoutTransferReference: manualReference }),
+  ]);
+  if (duplicateRefund || duplicatePayout) throw new HttpError(409, "That external transaction reference has already been recorded.");
+
+  const manualRefundReference = "LUM-MANUAL-REFUND-" + crypto.randomBytes(8).toString("hex");
+  const now = new Date();
+  const manualRefund = {
+    reference: manualRefundReference,
+    provider: "manual",
+    manualReference,
+    manualRecordedBy: req.user.id,
+    manualRecordedAt: now,
+    amount: Number(failedRefund.amount),
+    sellerAllocations: (failedRefund.sellerAllocations || []).map((allocation) => ({
+      subOrder: allocation.subOrder,
+      seller: allocation.seller,
+      storeName: allocation.storeName,
+      amount: Number(allocation.amount || 0),
+      sellerAmount: Number(allocation.sellerAmount || 0),
+      platformFee: Number(allocation.platformFee || 0),
+      processingFeeDeduction: Number(allocation.processingFeeDeduction || 0),
+    })),
+    deliveryAmount: Number(failedRefund.deliveryAmount || 0),
+    processingFeeAmount: Number(failedRefund.processingFeeAmount || 0),
+    currency: "GHS",
+    status: "processing",
+    reason: String(failedRefund.reason || "Manual Starter-mode refund").slice(0, 300),
+    adminNote: note,
+    initiatedBy: req.user.id,
+    initiatedAt: now,
+    updatedAt: now,
+  };
+
+  const inserted = await ShopOrder.findOneAndUpdate(
+    { _id: order._id, refunds: { $elemMatch: { reference: paystackRefundReference, status: "failed" } } },
+    { $push: { refunds: manualRefund }, $inc: { "payment.refundReservedAmount": manualRefund.amount } },
+    { returnDocument: "after" }
+  ).lean();
+  if (!inserted) throw new HttpError(409, "The failed refund changed. Refresh the order and try again.");
+
+  for (const allocation of manualRefund.sellerAllocations) {
+    await Dispute.updateOne(
+      { subOrder: allocation.subOrder, status: "resolving_split", "resolution.refundReference": paystackRefundReference },
+      { $set: { "resolution.refundReference": manualRefundReference } }
+    );
+  }
+  const applied = await exports.applyRefundEvent(manualRefundReference, "processed", { provider: "manual", manualReference });
+  await logAudit(req, {
+    action: "manual_refund_recorded",
+    targetType: "order",
+    targetId: order._id,
+    targetLabel: order.orderNumber,
+    reason: note,
+    meta: { failedPaystackRefundReference: paystackRefundReference, manualReference, amount: manualRefund.amount },
+  });
+  const latest = await ShopOrder.findById(order._id).lean();
+  const recorded = (latest?.refunds || []).find((item) => item.reference === manualRefundReference);
+  return res.json({ ok: true, refund: recorded, message: "Manual refund recorded and applied to the order ledger." });
+});
