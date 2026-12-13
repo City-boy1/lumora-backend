@@ -4,7 +4,7 @@ const SubOrder = require("../models/subOrder");
 const SellerPayoutDestination = require("../models/sellerPayoutDestination");
 const { decrypt } = require("../services/payoutDestinationCrypto");
 const crypto = require("crypto");
-const { createRefund, retryRefund, listRefundBanks, resolveBankAccount, fetchRefundByReference, fetchRefundById, verifySellerTransfer } = require("../services/paymentService");
+const { createRefund, retryRefund, listRefundBanks, resolveBankAccount, fetchRefundByReference, fetchRefundById, fetchRefundsForTransaction, verifySellerTransfer } = require("../services/paymentService");
 const { asyncHandler, oneOf, parsePage, optionalQueryText, escapeRegex } = require("../utils/validate");
 const { buildRefundAllocation } = require("../services/refundAllocation");
 
@@ -927,9 +927,19 @@ exports.reconcileOrderRefund = asyncHandler(async (req, res) => {
   if (["processed", "failed"].includes(refund.status)) {
     return res.json({ ok: true, reconciled: true, refund, refundStatus: order.payment?.refundStatus });
   }
-  let providerRefund = await fetchRefundByReference(refundReference);
-  if (!providerRefund && refund.paystackRefundId) providerRefund = await fetchRefundById(refund.paystackRefundId);
-  if (!providerRefund) throw new HttpError(404, "Paystack could not find this refund reference. No LUMORA records were changed.");
+  let providerRefund = refund.paystackRefundId ? await fetchRefundById(refund.paystackRefundId) : null;
+  if (!providerRefund) providerRefund = await fetchRefundByReference(refundReference);
+  if (!providerRefund) {
+    const providerRefunds = await fetchRefundsForTransaction(order.payment?.reference || "");
+    const matches = providerRefunds.filter((item) => {
+      const txReference = typeof item.transaction === "object" ? item.transaction?.reference : item.transaction_reference;
+      return Math.round(Number(item.amount || 0)) === Math.round(Number(refund.amount) * 100) &&
+        (!txReference || String(txReference) === String(order.payment?.reference));
+    });
+    if (matches.length === 1) providerRefund = matches[0];
+    else if (matches.length > 1) throw new HttpError(409, "Paystack returned multiple refunds for this transaction and amount. A refund ID is needed to safely identify the correct one.");
+  }
+  if (!providerRefund) throw new HttpError(404, "Paystack could not find this refund using its refund ID or original transaction. No LUMORA records were changed.");
   if (Number(providerRefund.amount) !== Math.round(Number(refund.amount) * 100)) {
     throw new HttpError(409, "The Paystack refund amount does not match the LUMORA refund record.");
   }
