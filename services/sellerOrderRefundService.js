@@ -30,7 +30,7 @@ async function refundSellerAllocation(subOrderId, { actorId = null, actorRole = 
   if (!order || order.payment?.status !== "paid" || !order.payment?.reference) return { skipped: true, reason: "Original buyer payment is not confirmed yet." };
   if (!allowDisputeResolution && await Dispute.exists({ subOrder: sub._id, status: { $in: ["open", "resolving_refund"] } })) return { skipped: true, reason: "An open dispute requires an admin decision." };
   if (allowDisputeResolution && !(await Dispute.exists({ subOrder: sub._id, status: { $in: ["resolving_refund", "resolved_refund"] } }))) return { skipped: true, reason: "A refund decision has not been recorded for this dispute." };
-  if (sub.payoutStatus === "paid" || sub.payoutTransferReference) return { skipped: true, reason: "A seller payout has already been sent or recorded." };
+  if (sub.payoutStatus === "paid" || (sub.payoutTransferReference && sub.payoutTransferStatus !== "failed")) return { skipped: true, reason: "A seller payout has already been sent or is still being processed." };
 
   const active = (order.refunds || []).find((refund) => ACTIVE.includes(refund.status) &&
     (refund.sellerAllocations || []).some((allocation) => String(allocation.subOrder) === String(sub._id)));
@@ -65,7 +65,7 @@ async function refundSellerAllocation(subOrderId, { actorId = null, actorRole = 
     await session.withTransaction(async () => {
       const claimedSub = await SubOrder.findOneAndUpdate({
         _id: sub._id, status: sub.status, payoutStatus: { $nin: ["queued", "paid"] },
-        payoutTransferReference: "", payoutTransferStatus: "not_started",
+        payoutTransferStatus: { $in: ["not_started", "failed"] },
         refundStatus: { $in: ["none", "failed"] },
       }, { $set: { refundStatus: "processing", refundReference: reference, refundAmount: amount, payoutStatus: "held" } }, { new: true, session });
       if (!claimedSub) throw new Error("SELLER_FINANCIAL_LOCKED");
