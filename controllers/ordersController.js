@@ -586,6 +586,7 @@ exports.confirmReceived = asyncHandler(async (req, res) => {
   }
 
   const hasDisputeRecord = await Dispute.exists({ subOrder: sub._id });
+  if (sub.disputeLock) throw new HttpError(409, "A report or dispute decision is being processed for this seller order. Refresh and try again.");
   const now = new Date();
   // Receipt confirmation is scoped to this seller order, not sibling refunds.
   const activeRefundForThisSeller = (order.refunds || []).some((refund) =>
@@ -606,6 +607,7 @@ exports.confirmReceived = asyncHandler(async (req, res) => {
   const updated = await SubOrder.findOneAndUpdate(
     {
       _id: sub._id, buyer: req.user.id, status: "delivered", receivedAt: null,
+      disputeLock: { $ne: true },
       payoutStatus: wasAlreadyHeld && !releaseResolvedDisputeHold ? "held" : { $nin: ["held", "queued", "paid"] },
     },
     { $set: {
@@ -654,9 +656,10 @@ exports.reportProblem = asyncHandler(async (req, res) => {
       status: "delivered",
       receivedAt: null,
       payoutStatus: { $nin: ["queued", "paid"] },
+      disputeLock: { $ne: true },
       payoutTransferStatus: { $in: ["not_started", "failed", null] },
     },
-    { $set: { payoutStatus: "held" } },
+    { $set: { payoutStatus: "held", disputeLock: true } },
     { returnDocument: "after" }
   ).lean();
   if (!payoutHold) {
@@ -682,8 +685,8 @@ exports.reportProblem = asyncHandler(async (req, res) => {
     if (err?.code === 11000) throw new HttpError(409, "You already reported a problem with this order.");
     if (!(await Dispute.exists({ subOrder: sub._id, status: { $in: ["open", "resolving_refund"] } }))) {
       await SubOrder.updateOne(
-        { _id: sub._id, payoutStatus: "held", payoutTransferStatus: { $in: ["not_started", "failed", null] } },
-        { $set: { payoutStatus: sub.payoutStatus || "not_ready" } }
+        { _id: sub._id, payoutStatus: "held", disputeLock: true, payoutTransferStatus: { $in: ["not_started", "failed", null] } },
+        { $set: { payoutStatus: sub.payoutStatus || "not_ready", disputeLock: false } }
       );
     }
     throw err;
@@ -693,7 +696,7 @@ exports.reportProblem = asyncHandler(async (req, res) => {
   // A dispute opened concurrently with automatic receipt acceptance must win.
   await SubOrder.updateOne(
     { _id: sub._id, payoutStatus: { $ne: "paid" } },
-    { $set: { payoutStatus: "held" } }
+    { $set: { payoutStatus: "held", disputeLock: true } }
   );
 
   await notifyDisputeOpened({ order, sellerId: sub.seller, subOrderId: sub._id });
