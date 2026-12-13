@@ -1,10 +1,12 @@
 const mongoose = require("mongoose");
 const Dispute = require("../models/dispute");
 const ShopOrder = require("../models/shopOrder");
+const SubOrder = require("../models/subOrder");
 const User = require("../models/user");
 const Notification = require("../models/notification");
 const { logAudit } = require("../utils/audit");
 const { HttpError, asyncHandler } = require("../utils/validate");
+const { refundSellerAllocation } = require("../services/sellerOrderRefundService");
 
 const STATUSES = ["open", "resolved_refund", "resolved_no_action", "closed"];
 const RESOLUTIONS = ["resolved_refund", "resolved_no_action", "closed"];
@@ -39,25 +41,47 @@ exports.listDisputes = asyncHandler(async (req, res) => {
   ]);
 
   const userIds = [...new Set(rows.flatMap((d) => [d.buyer, d.seller]).filter(Boolean).map(String))];
-  const users = await User.find({ _id: { $in: userIds } }).select("name email").lean();
+  const subIds = [...new Set(rows.map((d) => String(d.subOrder)))];
+  const orderIds = [...new Set(rows.map((d) => String(d.order)))];
+  const [users, subOrders, orders] = await Promise.all([
+    User.find({ _id: { $in: userIds } }).select("name email").lean(),
+    SubOrder.find({ _id: { $in: subIds } }).select("subtotal refundedSubtotal sellerAmount refundedSellerAmount payoutStatus status receivedAt").lean(),
+    ShopOrder.find({ _id: { $in: orderIds } }).select("refunds payment.status").lean(),
+  ]);
   const byId = new Map(users.map((u) => [String(u._id), u]));
+  const subById = new Map(subOrders.map((sub) => [String(sub._id), sub]));
+  const orderById = new Map(orders.map((order) => [String(order._id), order]));
 
   const disputes = rows.map((d) => {
     const buyer = byId.get(String(d.buyer));
     const seller = byId.get(String(d.seller));
+    const sub = subById.get(String(d.subOrder));
+    const parent = orderById.get(String(d.order));
+    const reserved = (parent?.refunds || []).filter((refund) => ["pending", "processing", "needs_attention", "pending_review"].includes(refund.status))
+      .reduce((sum, refund) => sum + (refund.sellerAllocations || []).filter((allocation) => String(allocation.subOrder) === String(d.subOrder))
+        .reduce((inner, allocation) => inner + Number(allocation.amount || 0), 0), 0);
     return {
       _id: d._id,
       orderNumber: d.orderNumber,
       order: d.order,
-      subOrder: d.subOrder,
+      subOrder: sub ? {
+        _id: sub._id,
+        subtotal: Number(sub.subtotal || 0),
+        refundedSubtotal: Number(sub.refundedSubtotal || 0),
+        refundableAmount: Math.max(0, Math.round((Number(sub.subtotal || 0) - Number(sub.refundedSubtotal || 0) - reserved) * 100) / 100),
+        sellerAmount: Number(sub.sellerAmount || 0),
+        refundedSellerAmount: Number(sub.refundedSellerAmount || 0),
+        payoutStatus: sub.payoutStatus,
+        orderStatus: sub.status,
+        receivedAt: sub.receivedAt || null,
+        paymentStatus: parent?.payment?.status || "unknown",
+      } : { _id: d.subOrder },
       reason: d.reason,
       message: d.message,
       images: d.images || [],
       status: d.status,
       adminNote: d.adminNote || "",
-      sellerReply: d.sellerReply && d.sellerReply.message
-        ? { message: d.sellerReply.message, repliedAt: d.sellerReply.repliedAt }
-        : null,
+      sellerReply: d.sellerReply && d.sellerReply.message ? { message: d.sellerReply.message, repliedAt: d.sellerReply.repliedAt } : null,
       buyer: { name: buyer?.name || "Unknown", email: buyer?.email || "" },
       seller: { name: seller?.name || "Unknown", email: seller?.email || "" },
       store: { _id: d.store?._id, name: d.store?.name || "Unknown store" },
@@ -65,7 +89,6 @@ exports.listDisputes = asyncHandler(async (req, res) => {
       createdAt: d.createdAt,
     };
   });
-
   res.json({ disputes, total, pages: Math.max(Math.ceil(total / PAGE_SIZE), 1) });
 });
 
