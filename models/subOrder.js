@@ -9,6 +9,7 @@ const itemSchema = new Schema(
     image: String,
     color: { type: String, default: "" },
     size: { type: String, default: "" },
+    attributes: { type: Map, of: String, default: {} },
     unitPrice: Number,
     quantity: Number,
     lineTotal: Number,
