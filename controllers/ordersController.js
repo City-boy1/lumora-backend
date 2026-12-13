@@ -585,23 +585,30 @@ exports.confirmReceived = asyncHandler(async (req, res) => {
     throw new HttpError(409, "You already reported a problem with this order.");
   }
 
+  const hasDisputeRecord = await Dispute.exists({ subOrder: sub._id });
   const now = new Date();
   // Receipt confirmation is scoped to this seller order, not sibling refunds.
   const activeRefundForThisSeller = (order.refunds || []).some((refund) =>
     ["pending", "processing", "needs_attention", "pending_review"].includes(refund.status) &&
     (refund.sellerAllocations || []).some((allocation) => String(allocation.subOrder) === String(sub._id))
   );
-  const payoutCanBecomeEligible = order.payment?.status === "paid" && sub.status === "delivered" && !activeRefundForThisSeller;
+  const remainingSellerNet = Math.max(0, Number(sub.sellerAmount || 0) - Number(sub.refundedSellerAmount || 0));
+  const payoutCanBecomeEligible = order.payment?.status === "paid" && sub.status === "delivered" &&
+    !activeRefundForThisSeller && remainingSellerNet > 0;
   const wasAlreadyHeld = sub.payoutStatus === "held";
+  // A previously held allocation may be released after its dispute is resolved
+  // and its refund is terminal. Do not release the temporary hold that exists
+  // between a dispute's atomic payout lock and dispute-document insertion.
+  const releaseResolvedDisputeHold = wasAlreadyHeld && !!hasDisputeRecord && payoutCanBecomeEligible;
   const updated = await SubOrder.findOneAndUpdate(
     {
       _id: sub._id, buyer: req.user.id, status: "delivered", receivedAt: null,
-      payoutStatus: wasAlreadyHeld ? "held" : { $nin: ["held", "queued", "paid"] },
+      payoutStatus: wasAlreadyHeld && !releaseResolvedDisputeHold ? "held" : { $nin: ["held", "queued", "paid"] },
     },
     { $set: {
       receivedAt: now,
       receivedBy: "buyer",
-      ...(!wasAlreadyHeld ? { payoutStatus: payoutCanBecomeEligible ? "eligible" : "held" } : {}),
+      ...(!wasAlreadyHeld || releaseResolvedDisputeHold ? { payoutStatus: payoutCanBecomeEligible ? "eligible" : "held" } : {}),
     } },
     { returnDocument: "after" }
   ).lean();
