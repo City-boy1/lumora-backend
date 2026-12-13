@@ -95,6 +95,7 @@ exports.getProductDetail = async (req, res) => {
       createdAt: r.createdAt,
     }));
 
+    res.set("Cache-Control", "public, max-age=30, s-maxage=120, stale-while-revalidate=300");
     return res.status(200).json({
       product,
       seller: { name: owner?.name || "Seller" },
