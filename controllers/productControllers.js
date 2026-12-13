@@ -36,7 +36,10 @@ const getUserId = (req) => {
 };
 
 const REGEX_SPECIAL = new Set([".", "*", "+", "?", "^", "$", "{", "}", "(", ")", "|", "[", "]", "\\"]);
-const escapeRegex = (value) => Array.from(String(value), (char) => REGEX_SPECIAL.has(char) ? "\\" + char : char).join("");
+const escapeRegex = (value) => {
+  const special = new Set([".", "*", "+", "?", "^", "$", "{", "}", "(", ")", "|", "[", "]", "\\"]);
+  return Array.from(String(value), (char) => special.has(char) ? "\\" + char : char).join("");
+};
 
 const hasConfirmedSellerPayoutDestination = async (sellerId) => {
   const destination = await require("../models/sellerPayoutDestination")
