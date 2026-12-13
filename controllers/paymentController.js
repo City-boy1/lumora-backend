@@ -248,9 +248,9 @@ exports.transferApproval = async (req, res) => {
     const [order, destination, dispute] = await Promise.all([
       ShopOrder.findById(sub.order).select("payment.status refunds").lean(),
       SellerPayoutDestination.findOne({ seller: sub.seller }).select("+paystackRecipientCode +paystackRecipientId").lean(),
-      Dispute.exists({ subOrder: sub._id, status: "open" }),
+      Dispute.exists({ subOrder: sub._id, status: { $in: ["open", "resolving_refund"] } }),
     ]);
-    if (!order || order.payment?.status !== "paid" || dispute || !destination || destination.status !== "confirmed" || !destination.sellerConfirmedAt) return res.status(400).json({});
+    if (!order || order.payment?.status !== "paid" || dispute || sub.refundStatus === "failed" || !destination || destination.status !== "confirmed" || !destination.sellerConfirmedAt) return res.status(400).json({});
     const activeRefund = (order.refunds || []).some((refund) => ["pending", "processing", "needs_attention", "pending_review"].includes(refund.status) && (refund.sellerAllocations || []).some((allocation) => String(allocation.subOrder) === String(sub._id)));
     if (activeRefund) return res.status(400).json({});
     const expectedAmount = Math.round(Math.max(0, Number(sub.sellerAmount || 0) - Number(sub.refundedSellerAmount || 0)) * 100);
