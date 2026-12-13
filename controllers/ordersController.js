@@ -676,6 +676,12 @@ exports.reportProblem = asyncHandler(async (req, res) => {
   } catch (err) {
     await deleteDisputePhotos(images); // no orphan files if the dispute was not saved
     if (err?.code === 11000) throw new HttpError(409, "You already reported a problem with this order.");
+    if (!(await Dispute.exists({ subOrder: sub._id, status: { $in: ["open", "resolving_refund"] } }))) {
+      await SubOrder.updateOne(
+        { _id: sub._id, payoutStatus: "held", payoutTransferStatus: { $in: ["not_started", "failed"] } },
+        { $set: { payoutStatus: sub.payoutStatus || "not_ready" } }
+      );
+    }
     throw err;
   }
 
