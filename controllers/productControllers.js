@@ -473,4 +473,5 @@ module.exports = {
   createProduct,
   updateProduct,
   deleteProduct,
+  parseVariants,
 };
