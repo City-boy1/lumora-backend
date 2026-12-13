@@ -183,15 +183,14 @@ const getProducts = async (req, res) => {
     }
  
     if (category) {
-      if (isValidObjectId(category)) {
-        // aggregate() does not convert strings to ObjectIds for us, so we do it.
-        match.category = new mongoose.Types.ObjectId(category);
-      } else {
-        const found = await Category.findOne({ slug: String(category) }).select("_id parent").lean();
-        if (!found) return send([]);
-        const descendants = await Category.find({ parent: found._id, isActive: true }).distinct("_id");
-        match.category = { $in: [found._id, ...descendants] };
-      }
+      const categoryQuery = isValidObjectId(category)
+        ? { _id: new mongoose.Types.ObjectId(category), isActive: true }
+        : { slug: String(category).slice(0, 100), isActive: true };
+      const found = await Category.findOne(categoryQuery).select("_id").lean();
+      if (!found) return send([]);
+      // A parent selection includes its active children; a leaf selection stays precise.
+      const descendants = await Category.find({ parent: found._id, isActive: true }).distinct("_id");
+      match.category = { $in: [found._id, ...descendants] };
     }
  
     const ratingMin = toNumber(minRating);
