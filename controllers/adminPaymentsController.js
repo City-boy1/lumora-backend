@@ -7,6 +7,7 @@ const { createRefund, retryRefund, listRefundBanks, resolveBankAccount, fetchRef
 const { asyncHandler, oneOf, parsePage, optionalQueryText, escapeRegex } = require("../utils/validate");
 const { buildRefundAllocation } = require("../services/refundAllocation");
 const { PAYOUT_MODES, getPayoutMode } = require("../services/payoutMode");
+const { resolveSellerPayoutStatus } = require("../services/payoutStatus");
 
 const PAGE_SIZE = 25;
 
@@ -22,22 +23,23 @@ async function refreshRefundBlockedPayouts(orderId) {
   // A refund on another seller sub-order must not block this seller's payout.
   const canRelease = order.payment?.status === "paid";
   for (const sub of subs) {
-    const net = Math.max(0, Number(sub.sellerAmount || 0) - Number(sub.refundedSellerAmount || 0) - Number(sub.sellerFeeDeduction || 0));
     const activeRefund = (order.refunds || []).some((refund) =>
       ["pending", "processing", "needs_attention", "pending_review"].includes(refund.status) &&
       (refund.sellerAllocations || []).some((allocation) => String(allocation.subOrder) === String(sub._id))
     );
-    const hasDispute = disputed.has(String(sub._id));
-    const failedOrUncertainSellerRefund = ["processing", "needs_attention", "failed"].includes(sub.refundStatus);
-    const refundBlocked = activeRefund || failedOrUncertainSellerRefund;
-    const fullyRefundedCancellation = sub.status === "cancelled" &&
-      Number(sub.refundedSubtotal || 0) >= Number(sub.subtotal || 0) - 0.005 &&
-      !activeRefund && !failedOrUncertainSellerRefund;
-    const eligible = canRelease && sub.status === "delivered" && !!sub.receivedAt &&
-      net > 0 && !hasDispute && !refundBlocked;
-    const nextPayoutStatus = fullyRefundedCancellation
-      ? "cancelled"
-      : eligible ? "eligible" : (hasDispute || refundBlocked || sub.status === "cancelled" ? "held" : "not_ready");
+    const nextPayoutStatus = resolveSellerPayoutStatus({
+      orderStatus: sub.status,
+      subtotal: sub.subtotal,
+      refundedSubtotal: sub.refundedSubtotal,
+      sellerAmount: sub.sellerAmount,
+      refundedSellerAmount: sub.refundedSellerAmount,
+      sellerFeeDeduction: sub.sellerFeeDeduction,
+      activeRefund,
+      refundStatus: sub.refundStatus,
+      disputeOpen: disputed.has(String(sub._id)),
+      paymentPaid: canRelease,
+      receivedAt: sub.receivedAt,
+    });
     await SubOrder.updateOne(
       { _id: sub._id, payoutStatus: { $nin: ["queued", "paid"] }, disputeLock: { $ne: true } },
       { $set: { payoutStatus: nextPayoutStatus } }
