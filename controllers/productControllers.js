@@ -11,12 +11,18 @@ const { attachStores } = require("../utils/storeInfo");
 // Sellers whose products buyers must NOT see: either the seller turned their store off
 // (settings.seller.showStore) OR an admin suspended the store (Store.status). The two
 // flags stay separate; hidden if either one applies.
+// Tiny process-local TTL cache avoids two seller-visibility queries on every shop request.
+// A short expiry keeps admin/store changes visible quickly and needs no paid Redis service.
+let hiddenSellerCache = { ids: [], expiresAt: 0 };
 const getHiddenSellerIds = async () => {
+  if (hiddenSellerCache.expiresAt > Date.now()) return hiddenSellerCache.ids;
   const [switchedOff, suspended] = await Promise.all([
     UserSettings.find({ "seller.showStore": false }).select("user").lean(),
     Store.find({ status: "suspended" }).select("owner").lean(),
   ]);
-  return [...switchedOff.map((d) => d.user), ...suspended.map((s) => s.owner)];
+  const ids = [...switchedOff.map((d) => d.user), ...suspended.map((s) => s.owner)];
+  hiddenSellerCache = { ids, expiresAt: Date.now() + 15_000 };
+  return ids;
 };
 
 const isValidObjectId = (id) => mongoose.Types.ObjectId.isValid(id);
