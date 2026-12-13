@@ -657,7 +657,10 @@ exports.reportProblem = asyncHandler(async (req, res) => {
       receivedAt: null,
       payoutStatus: { $nin: ["queued", "paid"] },
       disputeLock: { $ne: true },
-      payoutTransferStatus: { $in: ["not_started", "failed", null] },
+      $or: [
+        { payoutTransferStatus: "failed" },
+        { payoutTransferStatus: { $in: ["not_started", null] }, payoutTransferReference: { $in: ["", null] } },
+      ],
     },
     { $set: { payoutStatus: "held", disputeLock: true } },
     { returnDocument: "after" }
@@ -685,7 +688,10 @@ exports.reportProblem = asyncHandler(async (req, res) => {
     if (err?.code === 11000) throw new HttpError(409, "You already reported a problem with this order.");
     if (!(await Dispute.exists({ subOrder: sub._id, status: { $in: ["open", "resolving_refund"] } }))) {
       await SubOrder.updateOne(
-        { _id: sub._id, payoutStatus: "held", disputeLock: true, payoutTransferStatus: { $in: ["not_started", "failed", null] } },
+        { _id: sub._id, payoutStatus: "held", disputeLock: true, $or: [
+          { payoutTransferStatus: "failed" },
+          { payoutTransferStatus: { $in: ["not_started", null] }, payoutTransferReference: { $in: ["", null] } },
+        ] },
         { $set: { payoutStatus: sub.payoutStatus || "not_ready", disputeLock: false } }
       );
     }
