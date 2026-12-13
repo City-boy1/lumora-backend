@@ -18,7 +18,7 @@ exports.listMySettlements = asyncHandler(async (req, res) => {
       .sort({ createdAt: -1, _id: -1 })
       .skip((page - 1) * limit)
       .limit(limit)
-      .select("order createdAt subtotal sellerAmount platformFee refundedSubtotal refundedSellerAmount refundedPlatformFee refundStatus refundReference refundAmount payoutStatus payoutTransferReference payoutTransferStatus payoutTransferFailureReason payoutPaidAt status deliveredAt receivedAt receivedBy autoReceivedAt")
+      .select("order createdAt subtotal sellerAmount platformFee refundedSubtotal refundedSellerAmount refundedPlatformFee sellerFeeDeduction refundStatus refundReference refundAmount payoutStatus payoutTransferReference payoutTransferStatus payoutTransferFailureReason payoutPaidAt status deliveredAt receivedAt receivedBy autoReceivedAt")
       .populate({ path: "order", select: "orderNumber payment.status payment.refundStatus payment.commissionBps" })
       .lean(),
     SubOrder.countDocuments(filter),
@@ -29,7 +29,7 @@ exports.listMySettlements = asyncHandler(async (req, res) => {
         count: { $sum: 1 },
         gross: { $sum: { $ifNull: ["$sellerAmount", 0] } },
         refunded: { $sum: { $ifNull: ["$refundedSellerAmount", 0] } },
-        net: { $sum: { $max: [0, { $subtract: [{ $ifNull: ["$sellerAmount", 0] }, { $ifNull: ["$refundedSellerAmount", 0] }] }] } },
+        net: { $sum: { $max: [0, { $subtract: [{ $subtract: [{ $ifNull: ["$sellerAmount", 0] }, { $ifNull: ["$refundedSellerAmount", 0] }] }, { $ifNull: ["$sellerFeeDeduction", 0] }] }] } },
       } },
     ]),
   ]);
@@ -56,7 +56,8 @@ exports.listMySettlements = asyncHandler(async (req, res) => {
       refundStatus: s.refundStatus || "none",
       refundReference: s.refundReference || "",
       refundAmount: Number(s.refundAmount || 0),
-      sellerNet: Math.max(0, Number(s.sellerAmount || 0) - Number(s.refundedSellerAmount || 0)),
+      sellerFeeDeduction: Number(s.sellerFeeDeduction || 0),
+      sellerNet: Math.max(0, Number(s.sellerAmount || 0) - Number(s.refundedSellerAmount || 0) - Number(s.sellerFeeDeduction || 0)),
       payoutStatus: s.payoutStatus || "not_ready",
       orderStatus: s.status,
       paymentStatus: s.order?.payment?.status || "unknown",
