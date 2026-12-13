@@ -11,7 +11,7 @@ const { buildRefundAllocation } = require("../services/refundAllocation");
 const PAGE_SIZE = 25;
 
 async function refreshRefundBlockedPayouts(orderId) {
-  const order = await ShopOrder.findById(orderId).select("payment.status payment.refundStatus").lean();
+  const order = await ShopOrder.findById(orderId).select("payment.status refunds").lean();
   if (!order) return;
   const subs = await SubOrder.find({ order: orderId, payoutStatus: { $nin: ["queued", "paid"] } })
     .select("_id status receivedAt sellerAmount refundedSellerAmount").lean();
@@ -23,8 +23,12 @@ async function refreshRefundBlockedPayouts(orderId) {
   const canRelease = order.payment?.status === "paid";
   for (const sub of subs) {
     const net = Math.max(0, Number(sub.sellerAmount || 0) - Number(sub.refundedSellerAmount || 0));
+    const activeRefund = (order.refunds || []).some((refund) =>
+      ["pending", "processing", "needs_attention", "pending_review"].includes(refund.status) &&
+      (refund.sellerAllocations || []).some((allocation) => String(allocation.subOrder) === String(sub._id))
+    );
     const eligible = canRelease && sub.status === "delivered" && !!sub.receivedAt &&
-      net > 0 && !disputed.has(String(sub._id));
+      net > 0 && !disputed.has(String(sub._id)) && !activeRefund;
     await SubOrder.updateOne(
       { _id: sub._id, payoutStatus: { $nin: ["queued", "paid"] } },
       { $set: { payoutStatus: eligible ? "eligible" : "held" } }
