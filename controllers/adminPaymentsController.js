@@ -905,6 +905,9 @@ exports.applyRefundEvent = async (reference, status, providerData = {}) => {
       { new: true }
     );
     if (!updated) return ShopOrder.findById(order._id);
+    for (const allocation of refund.sellerAllocations || []) {
+      await SubOrder.updateOne({ _id: allocation.subOrder, order: order._id }, { $set: { refundStatus: "failed", refundReference: reference, refundAmount: Number(allocation.amount || 0) } });
+    }
     const active = updated.refunds.some((item) => ["pending", "processing", "needs_attention", "pending_review"].includes(item.status));
     const remainingRefundable = Number(updated.grandTotal) - Number(updated.payment?.refundedAmount || 0);
     await ShopOrder.updateOne(
