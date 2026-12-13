@@ -122,12 +122,19 @@ exports.resolveDispute = asyncHandler(async (req, res) => {
   let remainingRefundable = 0;
   if (status === "resolved_refund") {
     if (order.payment?.status !== "paid" || sub.status !== "delivered") throw new HttpError(409, "A dispute refund requires a paid and delivered seller order.");
-    refundAmount = Number(req.body?.refundAmount);
-    const reserved = (order.refunds || []).filter((refund) => ["pending", "processing", "needs_attention", "pending_review"].includes(refund.status))
-      .reduce((sum, refund) => sum + (refund.sellerAllocations || []).filter((allocation) => String(allocation.subOrder) === String(sub._id)).reduce((inner, allocation) => inner + Number(allocation.amount || 0), 0), 0);
-    const remaining = Math.max(0, Number(sub.subtotal || 0) - Number(sub.refundedSubtotal || 0) - reserved);
-    remainingRefundable = remaining;
-    if (!Number.isFinite(refundAmount) || refundAmount <= 0 || !Number.isInteger(refundAmount * 100) || refundAmount > remaining) throw new HttpError(400, "Enter a refund amount with up to two decimal places within this seller order remaining balance.");
+    if (current.status === "resolving_refund" && Number(current.resolution?.refundAmount) > 0) {
+      // Resume the exact amount already durably staged; do not calculate against
+      // the refund reservation created by the first attempt.
+      refundAmount = Number(current.resolution.refundAmount);
+      remainingRefundable = current.resolution.outcome === "refund_full" ? refundAmount : refundAmount + 0.01;
+    } else {
+      refundAmount = Number(req.body?.refundAmount);
+      const reserved = (order.refunds || []).filter((refund) => ["pending", "processing", "needs_attention", "pending_review"].includes(refund.status))
+        .reduce((sum, refund) => sum + (refund.sellerAllocations || []).filter((allocation) => String(allocation.subOrder) === String(sub._id)).reduce((inner, allocation) => inner + Number(allocation.amount || 0), 0), 0);
+      const remaining = Math.max(0, Number(sub.subtotal || 0) - Number(sub.refundedSubtotal || 0) - reserved);
+      remainingRefundable = remaining;
+      if (!Number.isFinite(refundAmount) || refundAmount <= 0 || !Number.isInteger(refundAmount * 100) || refundAmount > remaining) throw new HttpError(400, "Enter a refund amount with up to two decimal places within this seller order remaining balance.");
+    }
   }
 
   if (status === "resolved_refund") {
@@ -139,11 +146,11 @@ exports.resolveDispute = asyncHandler(async (req, res) => {
       { $set: {
         status: "resolving_refund",
         adminNote: note.trim(),
-        resolution: {
+        ...(current.status === "open" ? { resolution: {
           outcome: refundAmount >= remainingRefundable ? "refund_full" : "refund_partial",
           refundAmount, returnRequired, returnDirection: returnRequired ? returnDirection : "none",
           returnNote, decidedAt: new Date(),
-        },
+        } } : {}),
       } },
       { returnDocument: "after" }
     ).lean();
