@@ -223,14 +223,15 @@ async function retryFailedSellerPayout(subOrderId) {
 }
 
 async function finalizeSellerPayout(subOrderId, otp) {
-  const sub = await SubOrder.findById(subOrderId).select("payoutTransferReference payoutTransferProviderId payoutTransferStatus payoutStatus").lean();
+  const sub = await SubOrder.findById(subOrderId).select("payoutTransferReference payoutTransferProviderId payoutTransferStatus payoutStatus seller order sellerAmount refundedSellerAmount").lean();
   if (!sub || sub.payoutTransferStatus !== "awaiting_approval" || !sub.payoutTransferProviderId) return { skipped: true, reason: "This payout is not waiting for an OTP approval." };
   const result = await finalizeSellerTransfer({ transferCode: sub.payoutTransferProviderId, otp });
   const status = String(result?.status || "").toLowerCase();
   let next = ["success", "successful"].includes(status) ? "success" : ["failed", "reversed", "abandoned"].includes(status) ? "failed" : "processing";
   if (next === "success") {
     const verified = await verifySellerTransfer(sub.payoutTransferReference);
-    if (!["success", "successful"].includes(String(verified?.status || "").toLowerCase())) next = "processing";
+    const matches = ["success", "successful"].includes(String(verified?.status || "").toLowerCase()) && await transferMatchesExpectedSeller(sub, verified);
+    if (!matches) next = "needs_review";
   }
   const testMode = isTestMode();
   const updated = await SubOrder.findOneAndUpdate({ _id: subOrderId, payoutTransferReference: sub.payoutTransferReference, payoutTransferStatus: "awaiting_approval" }, {
