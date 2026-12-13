@@ -1,0 +1,20 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const Dispute = require("../models/dispute");
+
+test("dispute schema supports a durable in-progress refund state", () => {
+  const statuses = Dispute.schema.path("status").enumValues;
+  assert.ok(statuses.includes("open"));
+  assert.ok(statuses.includes("resolving_refund"));
+  assert.ok(statuses.includes("resolved_refund"));
+});
+
+test("only one active or resolving dispute can exist per seller sub-order", () => {
+  const indexes = Dispute.schema.indexes();
+  const activeIndex = indexes.find(([keys]) => keys.subOrder === 1);
+  assert.ok(activeIndex, "subOrder uniqueness index exists");
+  assert.equal(activeIndex[1].unique, true);
+  assert.deepEqual(activeIndex[1].partialFilterExpression, {
+    status: { $in: ["open", "resolving_refund"] },
+  });
+});
