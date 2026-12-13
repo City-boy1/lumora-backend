@@ -392,7 +392,7 @@ exports.listSellerPayouts = asyncHandler(async (req, res) => {
     .lean();
   const orderById = new Map(orders.map((order) => [String(order._id), order]));
   const [disputeRows, destinations] = await Promise.all([
-    rows.length ? Dispute.find({ subOrder: { $in: rows.map((row) => row._id) }, status: "open" }).select("subOrder").lean() : [],
+    rows.length ? Dispute.find({ subOrder: { $in: rows.map((row) => row._id) }, status: { $in: ["open", "resolving_refund"] } }).select("subOrder").lean() : [],
     rows.length ? SellerPayoutDestination.find({ seller: { $in: [...new Set(rows.map((row) => String(row.seller?._id || row.seller)))] } })
       .select("seller method providerName accountLast4 status sellerConfirmedAt +accountNameEncrypted").lean() : [],
   ]);
@@ -457,7 +457,7 @@ exports.queueSellerPayout = asyncHandler(async (req, res) => {
   if (!order) throw new HttpError(404, "Parent order not found");
   if (sub.payoutStatus !== "eligible" || sub.status !== "delivered" || !sub.receivedAt ||
       order.payment?.status !== "paid" || sub.status === "cancelled" ||
-      await Dispute.exists({ subOrder: id, status: "open" })) {
+      await Dispute.exists({ subOrder: id, status: { $in: ["open", "resolving_refund"] } })) {
     throw new HttpError(409, "This seller payout is not eligible to be queued. Check delivery, payment, refund and dispute status.");
   }
   const updated = await SubOrder.findOneAndUpdate(
@@ -488,7 +488,7 @@ exports.recordSellerPayoutPaid = asyncHandler(async (req, res) => {
   const order = await ShopOrder.findById(sub.order).select("orderNumber payment.status payment.refundStatus").lean();
   if (!order || order.payment?.status !== "paid" ||
       sub.status !== "delivered" || !sub.receivedAt ||
-      await Dispute.exists({ subOrder: id, status: "open" })) {
+      await Dispute.exists({ subOrder: id, status: { $in: ["open", "resolving_refund"] } })) {
     throw new HttpError(409, "This payout is blocked by payment, refund, delivery or dispute status.");
   }
   const now = new Date();
@@ -525,7 +525,7 @@ exports.verifyAndRecordSellerPayout = asyncHandler(async (req, res) => {
   if (sub.status !== "delivered" || !sub.receivedAt) throw new HttpError(409, "This seller order has not been confirmed as delivered and received.");
   const order = await ShopOrder.findById(sub.order).select("orderNumber payment.status refunds").lean();
   if (!order || order.payment?.status !== "paid") throw new HttpError(409, "The buyer payment is not in a payable state.");
-  if (await Dispute.exists({ subOrder: id, status: "open" })) throw new HttpError(409, "This seller order has an open dispute.");
+  if (await Dispute.exists({ subOrder: id, status: { $in: ["open", "resolving_refund"] } })) throw new HttpError(409, "This seller order has an open dispute.");
   const activeRefund = (order.refunds || []).some((refund) =>
     ["pending", "processing", "needs_attention", "pending_review"].includes(refund.status) &&
     (refund.sellerAllocations || []).some((allocation) => String(allocation.subOrder) === String(id))
@@ -597,7 +597,7 @@ exports.returnSellerPayoutToEligible = asyncHandler(async (req, res) => {
     .lean();
   if (!order || order.payment?.status !== "paid" ||
       sub.status !== "delivered" || !sub.receivedAt ||
-      await Dispute.exists({ subOrder: id, status: "open" })) {
+      await Dispute.exists({ subOrder: id, status: { $in: ["open", "resolving_refund"] } })) {
     throw new HttpError(409, "This payout is no longer eligible. Review its payment, delivery, refund and dispute status.");
   }
 
