@@ -22,12 +22,13 @@ async function notifyBoth(order, sub, title, message) {
   } catch (error) { console.error("automatic refund notification failed:", error.message); }
 }
 
-async function refundCancelledSellerOrder(subOrderId, { actorId = null, actorRole = "system", reason = "Seller order cancelled" } = {}) {
+async function refundSellerAllocation(subOrderId, { actorId = null, actorRole = "system", reason = "Seller order cancelled", amount: requestedAmount = null, allowDisputeResolution = false } = {}) {
   const sub = await SubOrder.findById(subOrderId).lean();
-  if (!sub || sub.status !== "cancelled") return { skipped: true, reason: "Seller order is not cancelled." };
+  if (!sub || (sub.status !== "cancelled" && !(allowDisputeResolution && sub.status === "delivered"))) return { skipped: true, reason: "This seller order is not eligible for this refund path." };
   const order = await ShopOrder.findById(sub.order).lean();
   if (!order || order.payment?.status !== "paid" || !order.payment?.reference) return { skipped: true, reason: "Original buyer payment is not confirmed yet." };
   if (await Dispute.exists({ subOrder: sub._id, status: "open" })) return { skipped: true, reason: "An open dispute requires an admin decision." };
+  if (allowDisputeResolution && !(await Dispute.exists({ subOrder: sub._id, status: "resolved_refund" }))) return { skipped: true, reason: "A refund decision has not been recorded for this dispute." };
   if (sub.payoutStatus === "paid" || sub.payoutTransferReference) return { skipped: true, reason: "A seller payout has already been sent or recorded." };
 
   const active = (order.refunds || []).find((refund) => ACTIVE.includes(refund.status) &&
@@ -37,8 +38,10 @@ async function refundCancelledSellerOrder(subOrderId, { actorId = null, actorRol
   const reserved = (order.refunds || []).filter((refund) => ACTIVE.includes(refund.status)).reduce((sum, refund) =>
     sum + (refund.sellerAllocations || []).filter((allocation) => String(allocation.subOrder) === String(sub._id))
       .reduce((inner, allocation) => inner + Number(allocation.amount || 0), 0), 0);
-  const amount = Math.round((Number(sub.subtotal || 0) - Number(sub.refundedSubtotal || 0) - reserved) * 100) / 100;
-  if (amount <= 0) return { skipped: true, alreadyRefunded: true, reason: "No remaining buyer refund is due." };
+  const remaining = Math.round((Number(sub.subtotal || 0) - Number(sub.refundedSubtotal || 0) - reserved) * 100) / 100;
+  const amount = requestedAmount == null ? remaining : Math.round(Number(requestedAmount) * 100) / 100;
+  if (!Number.isFinite(amount) || amount <= 0 || amount > remaining) return { skipped: true, reason: "Refund amount must be greater than zero and no more than this seller remaining buyer-paid amount." };
+  if (allowDisputeResolution && sub.status !== "delivered") return { skipped: true, reason: "Dispute refunds are available only after delivery." };
 
   const subs = await SubOrder.find({ order: order._id })
     .select("seller store subtotal sellerAmount platformFee refundedSubtotal refundedSellerAmount refundedPlatformFee").lean();
@@ -46,7 +49,7 @@ async function refundCancelledSellerOrder(subOrderId, { actorId = null, actorRol
   const record = {
     reference, amount, ...buildRefundAllocation({ order, subs, amount, targetSubOrderId: sub._id }),
     currency: "GHS", status: "pending", reason: String(reason).slice(0, 300),
-    adminNote: "Automatically initiated after an early seller-order cancellation.",
+    adminNote: "Automatically initiated after seller cancellation or an approved dispute outcome.",
     initiatedBy: actorId, initiatedByRole: actorRole, initiatedAt: new Date(), updatedAt: new Date(),
   };
 
@@ -108,4 +111,4 @@ async function refundCancelledSellerOrder(subOrderId, { actorId = null, actorRol
   }
 }
 
-module.exports = { refundCancelledSellerOrder };
+module.exports = { refundSellerAllocation, refundCancelledSellerOrder: refundSellerAllocation };
