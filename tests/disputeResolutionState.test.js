@@ -7,7 +7,9 @@ test("dispute schema supports a durable in-progress refund state", () => {
   const statuses = Dispute.schema.path("status").enumValues;
   assert.ok(statuses.includes("open"));
   assert.ok(statuses.includes("resolving_refund"));
+  assert.ok(statuses.includes("resolving_split"));
   assert.ok(statuses.includes("resolved_refund"));
+  assert.ok(statuses.includes("resolved_split"));
 });
 
 test("only one active or resolving dispute can exist per seller sub-order", () => {
@@ -16,7 +18,7 @@ test("only one active or resolving dispute can exist per seller sub-order", () =
   assert.ok(activeIndex, "subOrder uniqueness index exists");
   assert.equal(activeIndex[1].unique, true);
   assert.deepEqual(activeIndex[1].partialFilterExpression, {
-    status: { $in: ["open", "resolving_refund"] },
+    status: { $in: ["open", "resolving_refund", "resolving_split"] },
   });
 });
 
