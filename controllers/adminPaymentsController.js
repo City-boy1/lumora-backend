@@ -68,7 +68,7 @@ exports.listPaymentOversight = asyncHandler(async (req, res) => {
     ShopOrder.countDocuments(filter),
     ShopOrder.aggregate([
       { $match: { "payment.status": "paid" } },
-      { $group: { _id: null, amount: { $sum: "$grandTotal" }, count: { $sum: 1 } } },
+      { $group: { _id: null, amount: { $sum: { $ifNull: ["$payment.amount", "$grandTotal"] } }, count: { $sum: 1 } } },
     ]),
     ShopOrder.aggregate([
       { $match: { "payment.status": "pending" } },
@@ -106,7 +106,7 @@ exports.listPaymentOversight = asyncHandler(async (req, res) => {
       { $match: { payoutStatus: { $in: ["eligible", "held", "queued", "paid"] } } },
       { $group: {
         _id: "$payoutStatus",
-        amount: { $sum: { $max: [0, { $subtract: ["$sellerAmount", { $ifNull: ["$refundedSellerAmount", 0] }] }] } },
+        amount: { $sum: { $max: [0, { $subtract: [{ $subtract: ["$sellerAmount", { $ifNull: ["$refundedSellerAmount", 0] }] }, { $ifNull: ["$sellerFeeDeduction", 0] }] }] } },
         count: { $sum: 1 },
       } },
     ]),
@@ -114,7 +114,7 @@ exports.listPaymentOversight = asyncHandler(async (req, res) => {
 
   const subOrders = orders.length
     ? await SubOrder.find({ order: { $in: orders.map((order) => order._id) } })
-        .select("order seller store subtotal sellerAmount platformFee refundedSubtotal refundedSellerAmount refundedPlatformFee refundStatus refundReference refundAmount payoutStatus status receivedAt")
+        .select("order seller store subtotal sellerAmount platformFee refundedSubtotal refundedSellerAmount refundedPlatformFee sellerFeeDeduction refundStatus refundReference refundAmount payoutStatus status receivedAt")
         .populate("seller", "name email")
         .lean()
     : [];
@@ -140,7 +140,8 @@ exports.listPaymentOversight = asyncHandler(async (req, res) => {
       reservedRefundAmount: Math.round(reservedForSub * 100) / 100,
       refundedSellerAmount: Number(sub.refundedSellerAmount || 0),
       refundedPlatformFee: Number(sub.refundedPlatformFee || 0),
-      sellerNetAfterRefunds: Math.max(0, Number(sub.sellerAmount || 0) - Number(sub.refundedSellerAmount || 0)),
+      sellerFeeDeduction: Number(sub.sellerFeeDeduction || 0),
+      sellerNetAfterRefunds: Math.max(0, Number(sub.sellerAmount || 0) - Number(sub.refundedSellerAmount || 0) - Number(sub.sellerFeeDeduction || 0)),
       payoutStatus: sub.payoutStatus || "not_ready",
       orderStatus: sub.status || "placed",
       receivedAt: sub.receivedAt || null,
@@ -156,7 +157,8 @@ exports.listPaymentOversight = asyncHandler(async (req, res) => {
       _id: order._id,
       orderNumber: order.orderNumber,
       buyer: order.buyer ? { name: order.buyer.name || "Buyer", email: order.buyer.email || "" } : null,
-      grandTotal: order.grandTotal,
+      grandTotal: Number(order.payment?.amount ?? order.grandTotal),
+      baseAmount: Number(order.payment?.baseAmount ?? order.grandTotal),
       itemsTotal: order.itemsTotal,
       deliveryFee: order.deliveryFee,
       sellerBreakdown: subsByOrder.get(String(order._id)) || [],
@@ -164,6 +166,9 @@ exports.listPaymentOversight = asyncHandler(async (req, res) => {
         provider: order.payment?.provider || "",
         method: order.payment?.method || "",
         status: order.payment?.status || "unknown",
+        amount: Number(order.payment?.amount ?? order.grandTotal),
+        baseAmount: Number(order.payment?.baseAmount ?? order.grandTotal),
+        processingFee: Number(order.payment?.processingFee || 0),
         reference: order.payment?.reference || "",
         paidAt: order.payment?.paidAt || null,
         channel: order.payment?.channel || "",
@@ -172,7 +177,7 @@ exports.listPaymentOversight = asyncHandler(async (req, res) => {
         initializationStatus: order.payment?.initializationStatus || "not_started",
         refundedAmount: Number(order.payment?.refundedAmount || 0),
         refundReservedAmount: Number(order.payment?.refundReservedAmount || 0),
-        refundableAmount: Math.max(0, Math.round((Number(order.grandTotal || 0) - Number(order.payment?.refundedAmount || 0) - Number(order.payment?.refundReservedAmount || 0)) * 100) / 100),
+        refundableAmount: Math.max(0, Math.round((Number(order.payment?.amount ?? order.grandTotal ?? 0) - Number(order.payment?.refundedAmount || 0) - Number(order.payment?.refundReservedAmount || 0)) * 100) / 100),
         refunds: (order.refunds || []).map((refund) => ({
           reference: refund.reference,
           paystackRefundId: refund.paystackRefundId || "",
@@ -183,6 +188,7 @@ exports.listPaymentOversight = asyncHandler(async (req, res) => {
           initiatedAt: refund.initiatedAt,
           processedAt: refund.processedAt,
           deliveryAmount: Number(refund.deliveryAmount || 0),
+          processingFeeAmount: Number(refund.processingFeeAmount || 0),
           sellerAllocations: (refund.sellerAllocations || []).map((allocation) => ({
             subOrder: allocation.subOrder,
             seller: allocation.seller,
@@ -190,6 +196,7 @@ exports.listPaymentOversight = asyncHandler(async (req, res) => {
             amount: Number(allocation.amount || 0),
             sellerAmount: Number(allocation.sellerAmount || 0),
             platformFee: Number(allocation.platformFee || 0),
+            processingFeeDeduction: Number(allocation.processingFeeDeduction || 0),
           })),
         })),
       },
