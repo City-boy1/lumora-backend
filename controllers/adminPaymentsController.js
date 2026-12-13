@@ -4,7 +4,7 @@ const SubOrder = require("../models/subOrder");
 const SellerPayoutDestination = require("../models/sellerPayoutDestination");
 const { decrypt } = require("../services/payoutDestinationCrypto");
 const crypto = require("crypto");
-const { createRefund, retryRefund, listRefundBanks, resolveBankAccount, fetchRefundByReference, fetchRefundById } = require("../services/paymentService");
+const { createRefund, retryRefund, listRefundBanks, resolveBankAccount, fetchRefundByReference, fetchRefundById, verifySellerTransfer } = require("../services/paymentService");
 const { asyncHandler, oneOf, parsePage, optionalQueryText, escapeRegex } = require("../utils/validate");
 const { buildRefundAllocation } = require("../services/refundAllocation");
 
@@ -494,6 +494,74 @@ exports.recordSellerPayoutPaid = asyncHandler(async (req, res) => {
 // PATCH /api/admin/sub-orders/:id/payout/return-to-eligible
 // This is only for a queued external payout that has NOT been sent.
 // The admin must explicitly confirm that no transfer was made.
+
+/** Verify an already-sent Paystack transfer. This endpoint never sends money. */
+exports.verifyAndRecordSellerPayout = asyncHandler(async (req, res) => {
+  const id = requireObjectId(req.params.id, "sub-order id");
+  const transferReference = requireText(req.body?.transferReference, { min: 4, max: 120, label: "Paystack transfer reference" });
+  const sub = await SubOrder.findById(id).lean();
+  if (!sub) throw new HttpError(404, "Seller order not found.");
+  if (sub.payoutStatus === "paid" && sub.payoutTransferReference === transferReference) {
+    return res.json({ ok: true, payoutStatus: "paid", transferReference, paidAt: sub.payoutPaidAt });
+  }
+  if (sub.status !== "delivered" || !sub.receivedAt) throw new HttpError(409, "This seller order has not been confirmed as delivered and received.");
+  const order = await ShopOrder.findById(sub.order).select("orderNumber payment.status refunds").lean();
+  if (!order || order.payment?.status !== "paid") throw new HttpError(409, "The buyer payment is not in a payable state.");
+  if (await Dispute.exists({ subOrder: id, status: "open" })) throw new HttpError(409, "This seller order has an open dispute.");
+  const activeRefund = (order.refunds || []).some((refund) =>
+    ["pending", "processing", "needs_attention", "pending_review"].includes(refund.status) &&
+    (refund.sellerAllocations || []).some((allocation) => String(allocation.subOrder) === String(id))
+  );
+  if (activeRefund) throw new HttpError(409, "A refund for this seller order is still processing. Reconcile the refund first.");
+  const destination = await SellerPayoutDestination.findOne({ seller: sub.seller })
+    .select("status sellerConfirmedAt paystackRecipientCode").lean();
+  if (!destination || destination.status !== "confirmed" || !destination.sellerConfirmedAt || !destination.paystackRecipientCode) {
+    throw new HttpError(409, "The seller payout destination is not confirmed.");
+  }
+  const expectedAmount = Math.round(Math.max(0, Number(sub.sellerAmount || 0) - Number(sub.refundedSellerAmount || 0)) * 100);
+  if (expectedAmount < 1) throw new HttpError(409, "There is no remaining seller balance to pay.");
+  const duplicate = await SubOrder.findOne({ payoutTransferReference: transferReference, _id: { $ne: id } }).select("_id").lean();
+  if (duplicate) throw new HttpError(409, "This Paystack transfer reference is already linked to another seller payout.");
+  const transfer = await verifySellerTransfer(transferReference);
+  if (String(transfer?.reference || "") !== transferReference) throw new HttpError(409, "Paystack returned a different transfer reference.");
+  if (Number(transfer?.amount) !== expectedAmount || String(transfer?.currency || "").toUpperCase() !== "GHS") {
+    throw new HttpError(409, "The Paystack transfer amount or currency does not match this seller's remaining payout.");
+  }
+  const recipientCode = String(transfer?.recipient?.recipient_code || "");
+  if (!recipientCode || recipientCode !== String(destination.paystackRecipientCode)) {
+    throw new HttpError(409, "The Paystack transfer was not sent to this seller's confirmed payout account.");
+  }
+  const providerStatus = String(transfer?.status || "").toLowerCase();
+  if (!["success", "successful"].includes(providerStatus)) {
+    throw new HttpError(409, "Paystack currently reports this transfer as " + (providerStatus || "unknown") + ". LUMORA has not marked it paid.");
+  }
+  const now = new Date();
+  const testMode = String(transfer?.domain || "").toLowerCase() === "test";
+  const updated = await SubOrder.findOneAndUpdate(
+    { _id: id, payoutStatus: { $ne: "paid" }, payoutTransferReference: { $in: ["", null, transferReference] } },
+    { $set: {
+      payoutStatus: testMode ? "test_completed" : "paid",
+      payoutTransferReference: transferReference,
+      payoutTransferStatus: testMode ? "test_success" : "success",
+      payoutTransferProviderId: String(transfer.transfer_code || transfer.id || ""),
+      payoutTransferDomain: testMode ? "test" : "live",
+      payoutTransferUpdatedAt: now,
+      ...(testMode ? { payoutNote: "Paystack test transfer succeeded. No real money was transferred." } : { payoutPaidAt: now, payoutNote: "Verified directly against Paystack transfer status." }),
+      payoutTransferFailureReason: "",
+    } },
+    { new: true }
+  ).lean();
+  if (!updated) throw new HttpError(409, "This payout changed while it was being reconciled. Refresh and check its status.");
+  await logAudit(req, {
+    action: testMode ? "seller_payout_test_verified" : "seller_payout_verified",
+    targetType: "subOrder", targetId: id, targetLabel: "Order " + order.orderNumber,
+    reason: "Paystack transfer reference, amount, currency and recipient verified.",
+    meta: { transferReference, amount: expectedAmount / 100, providerStatus, domain: transfer.domain || "" },
+  });
+  await require("../utils/financeNotify").notifyFinance({ subOrderId: id, stage: testMode ? "payout_test_success" : "payout_success" });
+  res.json({ ok: true, payoutStatus: updated.payoutStatus, transferReference, paidAt: updated.payoutPaidAt || null });
+});
+
 exports.returnSellerPayoutToEligible = asyncHandler(async (req, res) => {
   const id = requireObjectId(req.params.id, "sub-order id");
   if (req.body?.confirmNotSent !== true) {
@@ -847,6 +915,38 @@ exports.listRefundBanks = asyncHandler(async (_req, res) => {
 
 // POST /api/admin/orders/:id/refunds/:refundReference/retry
 // Retry only a Paystack refund that requires customer bank details.
+
+/** Refresh one existing refund from Paystack; never creates or retries a refund. */
+exports.reconcileOrderRefund = asyncHandler(async (req, res) => {
+  const id = requireObjectId(req.params.id, "order id");
+  const refundReference = requireText(req.params.refundReference, { min: 8, max: 120, label: "Refund reference" });
+  const order = await ShopOrder.findById(id);
+  if (!order) throw new HttpError(404, "Order not found.");
+  const refund = order.refunds.find((item) => item.reference === refundReference);
+  if (!refund) throw new HttpError(404, "LUMORA refund record not found.");
+  if (["processed", "failed"].includes(refund.status)) {
+    return res.json({ ok: true, reconciled: true, refund, refundStatus: order.payment?.refundStatus });
+  }
+  let providerRefund = await fetchRefundByReference(refundReference);
+  if (!providerRefund && refund.paystackRefundId) providerRefund = await fetchRefundById(refund.paystackRefundId);
+  if (!providerRefund) throw new HttpError(404, "Paystack could not find this refund reference. No LUMORA records were changed.");
+  if (Number(providerRefund.amount) !== Math.round(Number(refund.amount) * 100)) {
+    throw new HttpError(409, "The Paystack refund amount does not match the LUMORA refund record.");
+  }
+  const providerStatus = String(providerRefund.status || "").toLowerCase().replace(/-/g, "_");
+  const mapped = ["pending", "processing", "needs_attention", "processed", "failed"].includes(providerStatus) ? providerStatus : null;
+  if (!mapped) throw new HttpError(409, "Paystack returned an unsupported refund status: " + (providerStatus || "unknown") + ".");
+  await exports.applyRefundEvent(refundReference, mapped, providerRefund);
+  const fresh = await ShopOrder.findById(id).select("payment refunds").lean();
+  const current = fresh.refunds.find((item) => item.reference === refundReference);
+  await logAudit(req, {
+    action: "refund_reconciled_with_paystack", targetType: "order", targetId: id,
+    targetLabel: "Order " + order.orderNumber, reason: "Refund status refreshed from Paystack.",
+    meta: { refundReference, paystackRefundId: String(providerRefund.id || ""), providerStatus: mapped, amount: refund.amount },
+  });
+  res.json({ ok: true, reconciled: true, refund: current, refundStatus: fresh.payment.refundStatus });
+});
+
 exports.retryOrderRefund = asyncHandler(async (req, res) => {
   const id = requireObjectId(req.params.id, "order id");
   const refundReference = requireText(req.params.refundReference, { min: 8, max: 120, label: "Refund reference" });
