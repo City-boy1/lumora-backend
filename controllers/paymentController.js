@@ -244,7 +244,7 @@ exports.transferApproval = async (req, res) => {
     if (!reference || !Number.isSafeInteger(amount) || amount < 1 || currency !== "GHS" || source !== "balance") return res.status(400).json({});
 
     const sub = await SubOrder.findOne({ payoutTransferReference: reference }).lean();
-    if (!sub || sub.status !== "delivered" || !sub.receivedAt || !["queued", "paid", "test_completed"].includes(sub.payoutStatus)) return res.status(400).json({});
+    if (!sub || sub.disputeLock || sub.refundStatus === "failed" || sub.status !== "delivered" || !sub.receivedAt || !["queued", "paid", "test_completed"].includes(sub.payoutStatus)) return res.status(400).json({});
     const [order, destination, dispute] = await Promise.all([
       ShopOrder.findById(sub.order).select("payment.status refunds").lean(),
       SellerPayoutDestination.findOne({ seller: sub.seller }).select("+paystackRecipientCode +paystackRecipientId").lean(),
