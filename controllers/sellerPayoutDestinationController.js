@@ -32,9 +32,18 @@ const mask = (doc) => ({
 exports.getMyPayoutProviders = async (req, res) => {
   const method = clean(req.query?.method, 20);
   if (!["bank", "mobile_money"].includes(method)) return res.status(400).json({ message: "Choose bank or Mobile Money." });
-  if (method === "mobile_money") return res.json({ providers: GHANA_MOBILE_NETWORKS.map((network) => ({ name: network.name, label: network.label, code: "" })) });
-  const providers = await listPayoutProviders({ method: "bank" });
-  res.json({ providers: providers.map(({ name, code }) => ({ name, code })) });
+  const providers = await listPayoutProviders({ method });
+  if (method === "bank") return res.json({ providers: providers.map(({ name, code }) => ({ name, label: name, code })) });
+  const canonical = [
+    { name: "MTN", label: "MTN Mobile Money", match: /mtn|scancom/i },
+    { name: "Telecel", label: "Telecel Cash", match: /telecel|vodafone/i },
+    { name: "AT", label: "AT Money", match: /airtel.?tigo|airteltigo|at money/i },
+  ];
+  const choices = canonical.map((network) => {
+    const match = providers.find((provider) => network.match.test(provider.name));
+    return match ? { name: network.name, label: network.label, code: match.code } : null;
+  }).filter(Boolean);
+  res.json({ providers: choices });
 };
 
 exports.getMyPayoutDestination = async (req, res) => {
@@ -55,12 +64,16 @@ exports.saveMyPayoutDestination = async (req, res) => {
   }
   if (!["bank", "mobile_money"].includes(method)) return res.status(400).json({ message: "Choose bank or Mobile Money." });
   if (providerName.length < 2) return res.status(400).json({ message: "Choose your bank or Mobile Money network." });
-  if (method === "mobile_money" && !GHANA_MOBILE_NETWORKS.some((network) => network.name === providerName)) return res.status(400).json({ message: "Choose a supported Ghana mobile network." });
-  if (method === "bank") {
-    if (!providerCode) return res.status(400).json({ message: "Choose a bank from the list." });
-    const banks = await listPayoutProviders({ method: "bank" });
-    if (!banks.some((bank) => bank.name === providerName && bank.code === providerCode)) return res.status(400).json({ message: "Choose a valid bank from the list." });
-  }
+  if (!providerCode) return res.status(400).json({ message: "Choose a payout provider from the list." });
+  const providers = await listPayoutProviders({ method });
+  const selectedProvider = method === "mobile_money"
+    ? providers.find((provider) => provider.code === providerCode && (
+        (providerName === "MTN" && /mtn|scancom/i.test(provider.name)) ||
+        (providerName === "Telecel" && /telecel|vodafone/i.test(provider.name)) ||
+        (providerName === "AT" && /airtel.?tigo|airteltigo|at money/i.test(provider.name))
+      ))
+    : providers.find((provider) => provider.name === providerName && provider.code === providerCode);
+  if (!selectedProvider) return res.status(400).json({ message: "Choose a currently supported Ghana bank or Mobile Money provider." });
   if (accountName.length < 2) return res.status(400).json({ message: "Enter the account holder's name." });
 
   const existing = await SellerPayoutDestination.findOne({ seller: req.user.id })
@@ -86,6 +99,7 @@ exports.saveMyPayoutDestination = async (req, res) => {
   const payload = {
     method,
     providerName,
+    providerCode,
     accountNameEncrypted: encrypt(accountName),
     accountNumberEncrypted: encrypt(accountNumber),
     accountLast4: accountNumber.slice(-4),
