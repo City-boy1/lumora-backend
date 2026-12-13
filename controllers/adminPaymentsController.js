@@ -864,7 +864,7 @@ exports.applyRefundEvent = async (reference, status, providerData = {}) => {
           { _id: updated._id },
           { $set: {
             "payment.refundStatus": remaining <= 0.005 ? "refunded" : hasActive ? "processing" : "partially_refunded",
-            ...(remaining <= 0.005 ? { "payment.status": "refunded" } : {}),
+            ...(remaining <= 0.005 ? { "payment.status": "refunded", orderStatus: "REFUNDED" } : {}),
           } },
           { session }
         );
