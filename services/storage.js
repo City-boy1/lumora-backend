@@ -42,8 +42,9 @@ function cloudinaryPublicId(url) {
   try {
     const parsed = new URL(url);
     const match = parsed.pathname.match(/^\/([^/]+)\/image\/upload\/(?:v[0-9]+\/)?(.+)\.(?:png|jpe?g|webp)$/i);
-    if (!match || match[1] !== process.env.CLOUDINARY_CLOUD_NAME) return null;
+    if (parsed.hostname !== "res.cloudinary.com" || !match || match[1] !== process.env.CLOUDINARY_CLOUD_NAME) return null;
     return decodeURIComponent(match[2]);
+  } catch {
     return null;
   }
 }
