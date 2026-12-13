@@ -1,4 +1,4 @@
-function calculateDisputeRefund({ remainingAmount, splitMode = "amount", buyerSharePercent = 50, refundAmount }) {
+function calculateDisputeRefund({ remainingAmount, splitMode = "amount", buyerSharePercent = 50, refundAmount, commissionBps = 1500 }) {
   const remainingCents = Math.round(Number(remainingAmount) * 100);
   if (!Number.isSafeInteger(remainingCents) || remainingCents <= 0) throw new Error("No refundable seller balance remains.");
   let refundCents;
@@ -10,6 +10,20 @@ function calculateDisputeRefund({ remainingAmount, splitMode = "amount", buyerSh
   } else if (splitMode === "amount") refundCents = Math.round(Number(refundAmount) * 100);
   else throw new Error("Choose a valid dispute split.");
   if (!Number.isSafeInteger(refundCents) || refundCents <= 0 || refundCents > remainingCents) throw new Error("Refund amount must be within the remaining seller balance.");
-  return { refundAmount: refundCents / 100, sellerGrossRemainder: (remainingCents - refundCents) / 100, splitMode, buyerSharePercent: splitMode === "equal" ? 50 : splitMode === "ratio" ? Number(buyerSharePercent) : null };
+  const sellerGrossRemainder = (remainingCents - refundCents) / 100;
+  const bps = Number(commissionBps);
+  if (!Number.isInteger(bps) || bps < 0 || bps > 10000) throw new Error("Invalid platform commission.");
+  const platformCommission = Math.round(sellerGrossRemainder * bps) / 10000;
+  const sellerNetPayout = Math.round((sellerGrossRemainder - platformCommission) * 100) / 100;
+  return {
+    refundAmount: refundCents / 100,
+    buyerShareAmount: refundCents / 100,
+    sellerShareAmount: sellerGrossRemainder,
+    sellerGrossRemainder,
+    platformCommission,
+    sellerNetPayout,
+    splitMode,
+    buyerSharePercent: splitMode === "equal" ? 50 : splitMode === "ratio" ? Number(buyerSharePercent) : null,
+  };
 }
 module.exports = { calculateDisputeRefund };
