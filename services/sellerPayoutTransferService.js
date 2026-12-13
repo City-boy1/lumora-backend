@@ -17,7 +17,7 @@ function minorUnits(amount) {
 
 async function transferMatchesExpectedSeller(sub, transfer) {
   if (!sub || sub.disputeLock || sub.refundStatus === "failed" || String(transfer?.reference || "") !== String(sub.payoutTransferReference || "") ||
-      Number(transfer?.amount) !== minorUnits(Math.max(0, Number(sub.sellerAmount || 0) - Number(sub.refundedSellerAmount || 0))) ||
+      Number(transfer?.amount) !== minorUnits(Math.max(0, Number(sub.sellerAmount || 0) - Number(sub.refundedSellerAmount || 0) - Number(sub.sellerFeeDeduction || 0))) ||
       String(transfer?.currency || "").toUpperCase() !== "GHS") return false;
   const [order, destination, dispute] = await Promise.all([
     ShopOrder.findById(sub.order).select("payment.status").lean(),
@@ -54,7 +54,7 @@ async function eligibleSnapshot(subOrderId) {
     (refund.sellerAllocations || []).some((allocation) => String(allocation.subOrder) === String(sub._id))
   );
   if (activeRefundForThisSeller) return null;
-  const net = Math.max(0, Number(sub.sellerAmount || 0) - Number(sub.refundedSellerAmount || 0));
+  const net = Math.max(0, Number(sub.sellerAmount || 0) - Number(sub.refundedSellerAmount || 0) - Number(sub.sellerFeeDeduction || 0));
   if (net <= 0) return null;
   return { sub, destination, amount: minorUnits(net) };
 }
