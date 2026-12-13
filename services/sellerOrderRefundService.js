@@ -29,7 +29,7 @@ async function refundSellerAllocation(subOrderId, { actorId = null, actorRole = 
   const order = await ShopOrder.findById(sub.order).lean();
   if (!order || order.payment?.status !== "paid" || !order.payment?.reference) return { skipped: true, reason: "Original buyer payment is not confirmed yet." };
   if (!allowDisputeResolution && await Dispute.exists({ subOrder: sub._id, status: { $in: ["open", "resolving_refund"] } })) return { skipped: true, reason: "An open dispute requires an admin decision." };
-  if (allowDisputeResolution && !(await Dispute.exists({ subOrder: sub._id, status: { $in: ["resolving_refund", "resolved_refund"] } }))) return { skipped: true, reason: "A refund decision has not been recorded for this dispute." };
+  if (allowDisputeResolution && !(await Dispute.exists({ subOrder: sub._id, status: { $in: ["resolving_refund", "resolving_split", "resolved_refund"] } }))) return { skipped: true, reason: "A refund decision has not been recorded for this dispute." };
   if (sub.payoutStatus === "paid" || (sub.payoutTransferReference && sub.payoutTransferStatus !== "failed")) return { skipped: true, reason: "A seller payout has already been sent or is still being processed." };
 
   const active = (order.refunds || []).find((refund) => ACTIVE.includes(refund.status) &&
