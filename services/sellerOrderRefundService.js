@@ -102,7 +102,7 @@ async function refundSellerAllocation(subOrderId, { actorId = null, actorRole = 
     });
     const status = stateOf(response?.status);
     await apply(reference, status, response);
-    if (status !== "processed") {
+    if (status !== "processed" && !allowDisputeResolution) {
       await notifyBoth(order, sub, "Refund started", `A refund of GHS ${amount.toFixed(2)} for the ${sub.store?.name || "seller"} order has been submitted. Status: ${status.replace(/_/g, " ")}. Other sellers orders continue normally.`);
     }
     return { initiated: true, reference, status };
@@ -110,7 +110,7 @@ async function refundSellerAllocation(subOrderId, { actorId = null, actorRole = 
     if (Number(error?.statusCode) >= 400 && Number(error?.statusCode) < 500) {
       await apply(reference, "failed");
       await SubOrder.updateOne({ _id: sub._id, refundReference: reference }, { $set: { refundStatus: "failed" } });
-      await notifyBoth(order, sub, "Refund needs attention",
+      if (!allowDisputeResolution) await notifyBoth(order, sub, "Refund needs attention",
         `Paystack rejected the automatic GHS ${amount.toFixed(2)} refund for order ${order.orderNumber}. The amount remains recorded and needs admin attention; no other seller's funds are affected.`);
       return { initiated: false, reference, status: "failed", reason: error.message };
     }
@@ -125,7 +125,7 @@ async function refundSellerAllocation(subOrderId, { actorId = null, actorRole = 
     await ShopOrder.updateOne({ _id: order._id, "refunds.reference": reference, "refunds.status": "pending" },
       { $set: { "refunds.$.status": "needs_attention", "refunds.$.updatedAt": new Date(), "payment.refundStatus": "needs_attention" } });
     await SubOrder.updateOne({ _id: sub._id, refundReference: reference }, { $set: { refundStatus: "needs_attention" } });
-    await notifyBoth(order, sub, "Refund being checked",
+    if (!allowDisputeResolution) await notifyBoth(order, sub, "Refund being checked",
       `LUMORA submitted the GHS ${amount.toFixed(2)} refund for order ${order.orderNumber}, but Paystack's response is not confirmed yet. The amount is reserved and will not be sent twice. Other seller orders continue normally.`);
     return { initiated: false, needsReview: true, reference, status: "needs_attention" };
   }
