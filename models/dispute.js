@@ -25,6 +25,9 @@ const disputeSchema = new Schema(
     resolution: {
       outcome: { type: String, enum: ["refund_full", "refund_partial", "seller_paid", "closed", ""], default: "" },
       refundAmount: { type: Number, default: 0, min: 0 },
+      splitMode: { type: String, enum: ["equal", "ratio", "amount", ""], default: "" },
+      buyerSharePercent: { type: Number, default: null, min: 0, max: 100 },
+      sellerGrossRemainder: { type: Number, default: 0, min: 0 },
       returnRequired: { type: Boolean, default: false },
       returnDirection: { type: String, enum: ["buyer_to_seller", "seller_to_buyer", "none"], default: "none" },
       returnNote: { type: String, trim: true, maxlength: 500, default: "" },
