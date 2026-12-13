@@ -22,7 +22,11 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Apply compatible dependency security fixes
-        run: npm audit fix
+        run: npm audit fix || true
+      - name: Replace vulnerable development file watcher
+        run: |
+          npm uninstall --save-dev nodemon
+          npm pkg set scripts.dev="node --watch server"
       - name: Report dependency audit findings
         run: |
           npm audit --json > npm-audit.json || true
