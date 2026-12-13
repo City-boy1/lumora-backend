@@ -590,7 +590,7 @@ exports.confirmReceived = asyncHandler(async (req, res) => {
   if (!inWindow(sub)) {
     throw new HttpError(409, `The ${CONFIRM_WINDOW_DAYS}-day window to confirm this order has passed.`);
   }
-  if (await Dispute.exists({ subOrder: sub._id, status: { $in: ["open", "resolving_refund"] } })) {
+  if (await Dispute.exists({ subOrder: sub._id, status: { $in: ["open", "resolving_refund", "resolving_split"] } })) {
     throw new HttpError(409, "You already reported a problem with this order.");
   }
 
