@@ -11,6 +11,7 @@ const { notifyDisputeOpened } = require("../utils/disputeNotify");
 const { saveDisputePhotos, deleteDisputePhotos } = require("../middleware/uploadDisputePhotos");
 const { getHiddenSellerIds } = require("../utils/visibility");
 const { startPayment, createReference } = require("../services/paymentService");
+const { calculateBuyerProcessingFee } = require("../services/paystackFee");
 const { notifyCancelled } = require("../utils/orderNotify");
 const { notifyLowStock } = require("../utils/stockNotify");
 const { HttpError, asyncHandler } = require("../utils/validate");
@@ -290,6 +291,7 @@ exports.createOrder = asyncHandler(async (req, res) => {
   const itemsTotal = money(groupList.reduce((s, g) => s + g.items.reduce((t, i) => t + i.lineTotal, 0), 0));
   const deliveryFee = 0; // no delivery pricing yet; checkout says "confirmed on order"
   const grandTotal = money(itemsTotal + deliveryFee);
+  const buyerCharge = calculateBuyerProcessingFee(grandTotal);
 
   // 5. Reserve stock atomically, line by line
   const reserved = [];
@@ -331,7 +333,10 @@ exports.createOrder = asyncHandler(async (req, res) => {
       commissionBps: 1500,
       authorizationUrl: "",
       accessCode: "",
-      amount: grandTotal,
+      amount: buyerCharge.totalAmount,
+      baseAmount: grandTotal,
+      processingFee: buyerCharge.processingFee,
+      processingFeeRateBps: buyerCharge.rateBps,
       currency: "GHS",
       initializationStatus: "not_started",
     };
@@ -388,7 +393,7 @@ exports.createOrder = asyncHandler(async (req, res) => {
       paymentInitializationAttempted = true;
       const checkout = await startPayment({
         reference: orderObj.payment.reference,
-        amount: grandTotal,
+        amount: payment.amount,
         email: buyer.email,
         callbackUrl: `${frontendUrl}/orders/${orderId}/confirmation`,
         method: input.payment.method,
