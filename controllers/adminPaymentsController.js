@@ -803,7 +803,7 @@ exports.applyRefundEvent = async (reference, status, providerData = {}) => {
       } }
     );
     for (const allocation of refund.sellerAllocations || []) {
-      await SubOrder.updateOne({ _id: allocation.subOrder, order: order._id }, { $set: { refundStatus: localStatus, refundReference: reference, refundAmount: Number(allocation.amount || 0) } });
+      await SubOrder.updateOne({ _id: allocation.subOrder, order: order._id }, { $set: { refundStatus: localStatus, refundReference: reference, refundAmount: Number(allocation.amount || 0), payoutStatus: "held" } });
     }
     return ShopOrder.findById(order._id);
   }
