@@ -92,7 +92,15 @@ app.use(
 );
 
 // Paystack signature validation requires the untouched request bytes.
-// Financial and account API responses must never be cached by browsers or shared proxies.\napp.use("/api", (req, res, next) => {\n  res.set("Cache-Control", "no-store, private, max-age=0");\n  res.set("Pragma", "no-cache");\n  res.set("Expires", "0");\n  next();\n});\n\napp.post("/api/payments/paystack/webhook", express.raw({ type: "application/json", limit: "100kb" }), paystackWebhook);
+// Financial and account API responses must never be cached by browsers or shared proxies.
+app.use("/api", (req, res, next) => {
+  res.set("Cache-Control", "no-store, private, max-age=0");
+  res.set("Pragma", "no-cache");
+  res.set("Expires", "0");
+  next();
+});
+
+app.post("/api/payments/paystack/webhook", express.raw({ type: "application/json", limit: "100kb" }), paystackWebhook);
 
 app.use(express.json({ limit: "100kb" })); // explicit cap on JSON bodies
 const transferApprovalToken = String(process.env.PAYSTACK_TRANSFER_APPROVAL_TOKEN || "").trim();
