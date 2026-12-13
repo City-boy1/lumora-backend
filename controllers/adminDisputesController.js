@@ -158,6 +158,7 @@ exports.resolveDispute = asyncHandler(async (req, res) => {
       { returnDocument: "after" }
     ).lean();
     if (!staged) throw new HttpError(409, "This dispute changed while the refund decision was being prepared. Refresh and review it.");
+    await SubOrder.updateOne({ _id: sub._id }, { $set: { disputeLock: true, payoutStatus: "held" } });
 
     const refund = await refundSellerAllocation(sub._id, {
       amount: refundAmount, allowDisputeResolution: true, actorId: req.user.id,
@@ -195,6 +196,7 @@ exports.resolveDispute = asyncHandler(async (req, res) => {
       { returnDocument: "after" }
     ).lean();
     if (!dispute) throw new HttpError(409, "The refund is recorded, but the dispute status needs reconciliation. Refresh before retrying.");
+    await SubOrder.updateOne({ _id: sub._id, disputeLock: true }, { $set: { disputeLock: false, payoutStatus: "held" } });
 
     await logAudit(req, {
       action: "dispute_resolved", targetType: "dispute", targetId: dispute._id,
@@ -231,9 +233,20 @@ exports.resolveDispute = asyncHandler(async (req, res) => {
     refund = await refundSellerAllocation(sub._id, { amount: refundAmount, allowDisputeResolution: true, actorId: req.user.id, actorRole: "admin", reason: note.trim() });
     if (refund.skipped) throw new HttpError(409, refund.reason || "The refund could not be prepared.");
   } else if (["resolved_no_action", "closed"].includes(status)) {
-    const hasOtherOpenDispute = await Dispute.exists({ subOrder: sub._id, status: "open" });
+    const hasOtherOpenDispute = await Dispute.exists({ subOrder: sub._id, status: { $in: ["open", "resolving_refund"] } });
+    const activeRefundForSeller = (order.refunds || []).some((item) =>
+      ["pending", "processing", "needs_attention", "pending_review"].includes(item.status) &&
+      (item.sellerAllocations || []).some((allocation) => String(allocation.subOrder) === String(sub._id))
+    );
+    const failedRefundForSeller = ["processing", "needs_attention", "failed"].includes(sub.refundStatus);
     if (!hasOtherOpenDispute && order.payment?.status === "paid" && sub.status === "delivered") {
-      await SubOrder.updateOne({ _id: sub._id, status: "delivered", payoutStatus: "held" }, { $set: { payoutStatus: sub.receivedAt ? "eligible" : "not_ready" } });
+      await SubOrder.updateOne(
+        { _id: sub._id, status: "delivered", disputeLock: true },
+        { $set: {
+          disputeLock: false,
+          payoutStatus: activeRefundForSeller || failedRefundForSeller ? "held" : sub.receivedAt ? "eligible" : "not_ready",
+        } }
+      );
     }
   }
 
