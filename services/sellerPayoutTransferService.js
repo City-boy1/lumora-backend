@@ -194,9 +194,9 @@ async function retryFailedSellerPayout(subOrderId) {
       : ["otp", "received"].includes(status) ? "awaiting_approval" : "processing";
     if (next === "success") {
       const check = await verifySellerTransfer(previous.payoutTransferReference);
-      next = ["success", "successful"].includes(String(check?.status || "").toLowerCase())
-        ? (isTestMode() ? "test_success" : "success")
-        : "processing";
+      const matches = ["success", "successful"].includes(String(check?.status || "").toLowerCase()) &&
+        await transferMatchesExpectedSeller({ ...snapshot.sub, payoutTransferReference: previous.payoutTransferReference }, check);
+      next = matches ? (isTestMode() ? "test_success" : "success") : "needs_review";
     }
     await SubOrder.updateOne({ _id: subOrderId, payoutTransferReference: previous.payoutTransferReference, payoutTransferStatus: "initiating" }, {
       $set: {
