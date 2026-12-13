@@ -49,46 +49,64 @@ const fail = (req, res, status, message) => {
   return res.status(status).json({ message });
 };
 
-const parseVariants = (raw) => {
+const parseVariants = (raw, allowedAttributes = []) => {
   let parsed = raw;
-
   if (typeof raw === "string") {
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
-      return { error: "Product variants contain invalid JSON" };
-    }
+    try { parsed = JSON.parse(raw); }
+    catch { return { error: "Product options contain invalid JSON" }; }
+  }
+  if (!Array.isArray(parsed) || parsed.length === 0 || parsed.length > 100) {
+    return { error: "Add between 1 and 100 product options" };
   }
 
-  if (!Array.isArray(parsed) || parsed.length === 0) {
-    return { error: "Add at least one product variant" };
-  }
-
+  const definitions = Array.isArray(allowedAttributes) ? allowedAttributes : [];
+  const allowedKeys = new Set(definitions.map((item) => item.key));
   const variants = [];
+  const seen = new Set();
 
   for (const v of parsed) {
-    const color = typeof v?.color === "string" ? v.color.trim() : "";
-    const size = typeof v?.size === "string" ? v.size.trim() : "";
     const price = Number(v?.price);
     const stock = Number(v?.stock);
+    if (v?.price === "" || v?.price == null || !Number.isFinite(price) || price < 0) {
+      return { error: "Every option needs a valid price" };
+    }
+    if (v?.stock === "" || v?.stock == null || !Number.isInteger(stock) || stock < 0) {
+      return { error: "Every option needs a whole-number stock quantity" };
+    }
 
-    if (!color || !size) {
-      return { error: "Every variant needs a color and size" };
+    const rawAttributes = v?.attributes && typeof v.attributes === "object" && !Array.isArray(v.attributes)
+      ? v.attributes : {};
+    const attributes = {};
+    for (const definition of definitions) {
+      const value = typeof rawAttributes[definition.key] === "string" ? rawAttributes[definition.key].trim() : "";
+      if (definition.required !== false && !value) {
+        return { error: `Choose ${definition.label} for every option` };
+      }
+      if (value && Array.isArray(definition.options) && definition.options.length && !definition.options.includes(value)) {
+        return { error: `Choose a valid ${definition.label}` };
+      }
+      if (value) attributes[definition.key] = value;
     }
-    if (v.price === "" || v.price == null || !Number.isFinite(price) || price < 0) {
-      return { error: "Every variant needs a valid price" };
+    // Keep legacy colour/size data readable while new listings use category-defined attributes.
+    const color = typeof v?.color === "string" ? v.color.trim() : (attributes.color || "");
+    const size = typeof v?.size === "string" ? v.size.trim() : (attributes.size || "");
+    if (!definitions.length) {
+      if (color) attributes.color = color;
+      if (size) attributes.size = size;
+      for (const [key, value] of Object.entries(rawAttributes)) {
+        if (/^[a-z][a-z0-9_]{0,39}$/.test(key) && typeof value === "string" && value.trim()) attributes[key] = value.trim().slice(0, 80);
+      }
     }
-    if (v.stock === "" || v.stock == null || !Number.isInteger(stock) || stock < 0) {
-      return { error: "Every variant needs a whole-number stock quantity" };
-    }
+    const signature = JSON.stringify(Object.entries(attributes).sort(([a],[b]) => a.localeCompare(b)));
+    if (seen.has(signature)) return { error: "Each product option must be unique" };
+    seen.add(signature);
 
     const imageIndex = v?.imageIndex === "" || v?.imageIndex == null ? null : Number(v.imageIndex);
     if (imageIndex !== null && (!Number.isInteger(imageIndex) || imageIndex < 0)) {
-      return { error: "Choose a valid image for this variant" };
+      return { error: "Choose a valid image for this option" };
     }
-    variants.push({ color, size, price, stock, imageIndex });
+    variants.push({ color, size, attributes, price, stock, imageIndex });
   }
-
   return { variants };
 };
 
@@ -169,9 +187,10 @@ const getProducts = async (req, res) => {
         // aggregate() does not convert strings to ObjectIds for us, so we do it.
         match.category = new mongoose.Types.ObjectId(category);
       } else {
-        const found = await Category.findOne({ slug: String(category) });
+        const found = await Category.findOne({ slug: String(category) }).select("_id parent").lean();
         if (!found) return send([]);
-        match.category = found._id;
+        const descendants = await Category.find({ parent: found._id, isActive: true }).distinct("_id");
+        match.category = { $in: [found._id, ...descendants] };
       }
     }
  
@@ -181,14 +200,11 @@ const getProducts = async (req, res) => {
     }
  
     if (inStock === "true") {
-      match["variants.stock"] = { $gt: 0 };
+      match.totalStock = { $gt: 0 };
     }
  
     // ---- 2. Pipeline: filter, work out the "from" price, filter by it, sort ----
-    const pipeline = [
-      { $match: match },
-      { $addFields: { minPrice: { $min: "$variants.price" } } },
-    ];
+    const pipeline = [{ $match: match }];
  
     const priceRange = {};
     const priceMin = toNumber(minPrice);
@@ -309,7 +325,7 @@ const createProduct = async (req, res) => {
       return fail(req, res, 400, "The selected category does not exist");
     }
 
-    const { variants, error } = parseVariants(req.body.variants);
+    const { variants, error } = parseVariants(req.body.variants, categoryExists.variantAttributes);
     if (error) return fail(req, res, 400, error);
 
     const imageUrls = [];
@@ -382,7 +398,9 @@ const updateProduct = async (req, res) => {
 
     let variants;
     if (req.body.variants !== undefined) {
-      const parsed = parseVariants(req.body.variants);
+      const targetCategory = categoryId || product.category;
+      const categoryForOptions = await Category.findById(targetCategory).select("variantAttributes").lean();
+      const parsed = parseVariants(req.body.variants, categoryForOptions?.variantAttributes || []);
       if (parsed.error) return fail(req, res, 400, parsed.error);
       variants = parsed.variants;
     }
