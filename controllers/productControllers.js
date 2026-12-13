@@ -188,6 +188,7 @@ const getProducts = async (req, res) => {
  
     if (search && String(search).trim()) {
       const normalized = String(search).trim().slice(0, 100).toLowerCase().replace(/[^a-z0-9\s-]/g, " ").replace(/\s+/g, " ").trim();
+      if (!normalized) return send([]);
       const aliasGroups = [
         { slug: "fashion", words: ["fashion", "clothing", "apparel", "dress", "dresses", "shoes", "footwear", "bags", "accessories", "jewellery"] },
         { slug: "phones-electronics", words: ["phone", "phones", "mobile", "mobiles", "smartphone", "smartphones", "iphone", "android", "electronics"] },
