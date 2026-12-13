@@ -110,7 +110,7 @@ const row = (s, order, buyer, dispute) => ({
 const ownerFilterFor = (req) => (req.user.role === "admin" ? {} : { seller: req.user.id });
 
 async function respond(sub) {
-  const [order, buyer, disputes] = await Promise.all([
+  const [order, buyer, disputes, canceller] = await Promise.all([
     ShopOrder.findById(sub.order).lean(),
     User.findById(sub.buyer).select("name").lean(),
     disputesFor([sub._id]),
