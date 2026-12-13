@@ -26,7 +26,7 @@ async function disputesFor(subIds) {
   if (!subIds.length) return new Map();
   const rows = await Dispute.find({ subOrder: { $in: subIds } })
     .sort({ createdAt: -1 })
-    .select("subOrder status reason message images sellerReply")
+    .select("subOrder status reason message images sellerReply resolution")
     .lean();
   const newest = new Map();
   for (const r of rows) if (!newest.has(String(r.subOrder))) newest.set(String(r.subOrder), r);
@@ -38,6 +38,7 @@ const shapeDispute = (d) =>
     ? {
         _id: d._id,
         status: d.status,
+        resolution: d.resolution || null,
         reason: d.reason,
         message: d.message,
         images: d.images || [],
