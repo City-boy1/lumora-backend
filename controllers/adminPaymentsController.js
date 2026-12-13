@@ -497,7 +497,7 @@ exports.recordSellerPayoutPaid = asyncHandler(async (req, res) => {
   const now = new Date();
   const updated = await SubOrder.findOneAndUpdate(
     { _id: id, payoutStatus: { $in: ["eligible", "queued"] }, payoutTransferReference: { $in: ["", null] } },
-    { $set: { payoutStatus: "paid", payoutTransferReference: transferReference, payoutPaidAt: now, payoutNote: note } },
+    { $set: { payoutStatus: "paid", payoutTransferReference: transferReference, payoutTransferStatus: "success", payoutTransferDomain: "manual", payoutTransferUpdatedAt: now, payoutPaidAt: now, payoutNote: note } },
     { returnDocument: "after" }
   ).lean();
   if (!updated) throw new HttpError(409, "Payout changed or already recorded. Refresh and check its status.");
