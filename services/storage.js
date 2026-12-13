@@ -116,7 +116,7 @@ async function saveFile({ folder, name, buffer, type }) {
       ContentType: MIME[type],
       CacheControl: "public, max-age=31536000, immutable",
     }));
-    return `${process.env.R2_PUBLIC_URL.replace(/\\/+$/, "")}/${rel}`;
+    return \`\${process.env.R2_PUBLIC_URL.replace(/\/+$/, "")}/\${rel}\`;
   }
 
   const full = path.join(UPLOAD_ROOT, folder, `${name}.${type}`);
