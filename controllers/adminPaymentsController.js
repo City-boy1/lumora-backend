@@ -927,13 +927,9 @@ exports.applyRefundEvent = async (reference, status, providerData = {}) => {
     for (const allocation of refund.sellerAllocations || []) {
       await SubOrder.updateOne({ _id: allocation.subOrder, order: order._id }, { $set: { refundStatus: "failed", refundReference: reference, refundAmount: Number(allocation.amount || 0) } });
     }
-    for (const allocation of refund.sellerAllocations || []) {
-      const splitDispute = await Dispute.findOne({ subOrder: allocation.subOrder, status: "resolving_split", "resolution.refundReference": reference }).select("_id").lean();
-      if (splitDispute) {
-        await Dispute.updateOne({ _id: splitDispute._id, status: "resolving_split" }, { $set: { status: "open" }, $unset: { resolution: 1 } });
-        await SubOrder.updateOne({ _id: allocation.subOrder, disputeLock: true }, { $set: { disputeLock: false, payoutStatus: "held" } });
-      }
-    }
+    // A failed split refund stays locked and resolving. Starter mode can replace
+    // the failed Paystack refund with a verified external refund reference; only
+    // then is the split finalized and the seller share released.
     const active = updated.refunds.some((item) => ["pending", "processing", "needs_attention", "pending_review"].includes(item.status));
     const remainingRefundable = Number(updated.payment?.amount ?? updated.grandTotal) - Number(updated.payment?.refundedAmount || 0);
     await ShopOrder.updateOne(
