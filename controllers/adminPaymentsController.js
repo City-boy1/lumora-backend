@@ -514,7 +514,7 @@ exports.verifyAndRecordSellerPayout = asyncHandler(async (req, res) => {
   );
   if (activeRefund) throw new HttpError(409, "A refund for this seller order is still processing. Reconcile the refund first.");
   const destination = await SellerPayoutDestination.findOne({ seller: sub.seller })
-    .select("status sellerConfirmedAt paystackRecipientCode").lean();
+    .select("status sellerConfirmedAt +paystackRecipientCode").lean();
   if (!destination || destination.status !== "confirmed" || !destination.sellerConfirmedAt || !destination.paystackRecipientCode) {
     throw new HttpError(409, "The seller payout destination is not confirmed.");
   }
