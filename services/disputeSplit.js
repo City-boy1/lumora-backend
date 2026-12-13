@@ -13,8 +13,10 @@ function calculateDisputeRefund({ remainingAmount, splitMode = "amount", buyerSh
   const sellerGrossRemainder = (remainingCents - refundCents) / 100;
   const bps = Number(commissionBps);
   if (!Number.isInteger(bps) || bps < 0 || bps > 10000) throw new Error("Invalid platform commission.");
-  const platformCommission = Math.round(sellerGrossRemainder * bps) / 10000;
-  const sellerNetPayout = Math.round((sellerGrossRemainder - platformCommission) * 100) / 100;
+  const sellerGrossCents = remainingCents - refundCents;
+  const commissionCents = Math.round(sellerGrossCents * bps / 10000);
+  const platformCommission = commissionCents / 100;
+  const sellerNetPayout = (sellerGrossCents - commissionCents) / 100;
   return {
     refundAmount: refundCents / 100,
     buyerShareAmount: refundCents / 100,
