@@ -125,7 +125,7 @@ exports.resolveDispute = asyncHandler(async (req, res) => {
       .reduce((sum, refund) => sum + (refund.sellerAllocations || []).filter((allocation) => String(allocation.subOrder) === String(sub._id)).reduce((inner, allocation) => inner + Number(allocation.amount || 0), 0), 0);
     const remaining = Math.max(0, Number(sub.subtotal || 0) - Number(sub.refundedSubtotal || 0) - reserved);
     remainingRefundable = remaining;
-    if (!Number.isFinite(refundAmount) || refundAmount <= 0 || refundAmount > remaining) throw new HttpError(400, "Enter a refund amount within this seller order remaining balance.");
+    if (!Number.isFinite(refundAmount) || refundAmount <= 0 || !Number.isInteger(refundAmount * 100) || refundAmount > remaining) throw new HttpError(400, "Enter a refund amount with up to two decimal places within this seller order remaining balance.");
   }
 
   const dispute = await Dispute.findOneAndUpdate({ _id: id, status: "open" },
