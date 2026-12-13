@@ -171,6 +171,18 @@ exports.resolveDispute = asyncHandler(async (req, res) => {
         { _id: id, status: "resolving_refund" },
         { $set: { status: "open" }, $unset: { resolution: 1 } }
       );
+      await logAudit(req, {
+        action: "dispute_refund_failed", targetType: "dispute", targetId: id,
+        targetLabel: `Order ${current.orderNumber}`, reason: refund.reason || "Paystack rejected the refund.",
+        meta: { refundReference: refund.reference || "", refundStatus: refund.status || "failed" },
+      });
+      try {
+        const failureText = `The requested buyer refund of GHS ${refundAmount.toFixed(2)} could not be submitted to Paystack. The dispute remains open for review.`;
+        await Notification.insertMany([
+          { recipient: current.buyer, type: "general", title: "Refund needs attention", message: failureText, link: `/dashboard/orders?order=${current.order}`, isRead: false, relatedOrder: current.order },
+          { recipient: current.seller, type: "general", title: "Dispute refund needs attention", message: failureText + " Your seller balance remains on hold.", link: `/dashboard/sales?sub=${current.subOrder}`, isRead: false, relatedOrder: current.order },
+        ]);
+      } catch (err) { console.error("dispute refund failure notification failed:", err.message); }
       throw new HttpError(409, refund.reason || "Paystack did not accept the refund. The dispute remains open.");
     }
 
