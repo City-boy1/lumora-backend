@@ -16,7 +16,7 @@ async function markPaid(reference, verified) {
   if (verified?.status !== "success" || verified?.currency !== "GHS") return null;
   const order = await ShopOrder.findOne({ "payment.reference": reference });
   if (!order) return null;
-  if (Number(verified.amount) !== amountInPesewas(order.grandTotal)) return null;
+  if (Number(verified.amount) !== amountInPesewas(order.payment?.amount ?? order.grandTotal)) return null;
   if (String(verified.reference) !== String(order.payment.reference)) return null;
 
   let current = order;
@@ -31,6 +31,7 @@ async function markPaid(reference, verified) {
       {
         $set: {
           "payment.status": "paid",
+          orderStatus: "PAID_HELD",
           "payment.paidAt": verified.paid_at ? new Date(verified.paid_at) : new Date(),
           "payment.gatewayTransactionId": String(verified.id || ""),
           "payment.channel": verified.channel || "",
@@ -122,7 +123,7 @@ exports.initializeForBuyer = asyncHandler(async (req, res) => {
   const frontendUrl = (process.env.CLIENT_URL || process.env.CLIENT_ORIGIN || "http://localhost:5173").split(",")[0].replace(/\/+$/, "");
   const checkout = await startPayment({
     reference: order.payment.reference,
-    amount: order.grandTotal,
+    amount: order.payment?.amount ?? order.grandTotal,
     email: buyer.email,
     callbackUrl: `${frontendUrl}/orders/${order._id}/confirmation`,
     method: order.payment.method,
