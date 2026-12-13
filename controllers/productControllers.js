@@ -7,6 +7,7 @@ const { notifyProductSubmitted } = require("../utils/productNotify");
 const { saveFile, deleteFile } = require("../services/storage");
 const Store = require("../models/store");
 const SubOrder = require("../models/subOrder");
+let bestSellingCache = { products: null, expiresAt: 0 };
 const { attachStores } = require("../utils/storeInfo");
 
 // Sellers whose products buyers must NOT see: either the seller turned their store off
@@ -327,7 +328,7 @@ const getProducts = async (req, res) => {
 /* GET /api/products/best-selling - based only on delivered orders */
 const getBestSellingProducts = async (req, res) => {
   try {
-    const [hiddenSellerIds, sold] = await Promise.all([
+    if (bestSellingCache.products && bestSellingCache.expiresAt > Date.now()) {\n      res.set("Cache-Control", "public, max-age=30, s-maxage=120, stale-while-revalidate=300");\n      return res.status(200).json({ products: bestSellingCache.products });\n    }\n    const [hiddenSellerIds, sold] = await Promise.all([
       getHiddenSellerIds(),
       SubOrder.aggregate([
         { $match: { status: "delivered" } },
@@ -341,7 +342,7 @@ const getBestSellingProducts = async (req, res) => {
     const ids = sold.map((item) => item._id);
     if (!ids.length) {
       res.set("Cache-Control", "public, max-age=30, s-maxage=120, stale-while-revalidate=300");
-      return res.status(200).json({ products: [] });
+      bestSellingCache = { products: [], expiresAt: Date.now() + 60_000 };\n      return res.status(200).json({ products: [] });
     }
     const found = await Product.find({
       _id: { $in: ids }, reviewStatus: "approved", totalStock: { $gt: 0 },
