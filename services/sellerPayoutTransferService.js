@@ -93,7 +93,7 @@ async function initiateEligibleSellerPayout(subOrderId) {
       if (configuredTest && verifiedDomain && verifiedDomain !== "test") throw new Error("Transfer verification returned an unexpected domain.");
       if (!configuredTest && verifiedDomain === "test") throw new Error("Transfer verification returned test mode for a live payout.");
       next = verifiedSuccess
-        ? (process.env.PAYSTACK_AUTOMATED_PAYOUTS_MODE === "test" ? "test_success" : "success")
+        ? (isTestMode() ? "test_success" : "success")
         : "processing";
     }
     await SubOrder.updateOne(
@@ -175,7 +175,7 @@ async function retryFailedSellerPayout(subOrderId) {
     if (next === "success") {
       const check = await verifySellerTransfer(previous.payoutTransferReference);
       next = ["success", "successful"].includes(String(check?.status || "").toLowerCase())
-        ? (process.env.PAYSTACK_AUTOMATED_PAYOUTS_MODE === "test" ? "test_success" : "success")
+        ? (isTestMode() ? "test_success" : "success")
         : "processing";
     }
     await SubOrder.updateOne({ _id: subOrderId, payoutTransferReference: previous.payoutTransferReference, payoutTransferStatus: "initiating" }, {
@@ -212,7 +212,7 @@ async function finalizeSellerPayout(subOrderId, otp) {
     const verified = await verifySellerTransfer(sub.payoutTransferReference);
     if (!["success", "successful"].includes(String(verified?.status || "").toLowerCase())) next = "processing";
   }
-  const testMode = process.env.PAYSTACK_AUTOMATED_PAYOUTS_MODE === "test";
+  const testMode = isTestMode();
   const updated = await SubOrder.findOneAndUpdate({ _id: subOrderId, payoutTransferReference: sub.payoutTransferReference, payoutTransferStatus: "awaiting_approval" }, {
     $set: {
       payoutTransferStatus: next === "success" && testMode ? "test_success" : next,
@@ -242,7 +242,7 @@ async function reconcileSellerPayout(subOrderId) {
   const transfer = await verifySellerTransfer(sub.payoutTransferReference);
   const status = String(transfer?.status || "").toLowerCase();
   if (["success", "successful"].includes(status)) {
-    const testMode = process.env.PAYSTACK_AUTOMATED_PAYOUTS_MODE === "test";
+    const testMode = isTestMode();
     const verifiedDomain = String(transfer?.domain || "").toLowerCase();
     if ((testMode && verifiedDomain && verifiedDomain !== "test") || (!testMode && verifiedDomain === "test")) {
       return { reconciled: false, reason: "Paystack transfer domain does not match the configured mode. Manual review is required." };
