@@ -640,6 +640,15 @@ exports.reportProblem = asyncHandler(async (req, res) => {
   if (sub.receivedAt) {
     throw new HttpError(409, "You already confirmed that you received this order.");
   }
+  if (order.payment?.status !== "paid") {
+    throw new HttpError(409, "A problem can only be reported on an order with confirmed payment.");
+  }
+  if (sub.refundStatus !== "none") {
+    throw new HttpError(409, "A refund has already been started or recorded for this seller order. Contact support if you still need help.");
+  }
+  if (await Dispute.exists({ subOrder: sub._id })) {
+    throw new HttpError(409, "A report already exists for this seller order. Refresh its status or contact support.");
+  }
   if (!inWindow(sub)) {
     throw new HttpError(409, `The ${CONFIRM_WINDOW_DAYS}-day window to report a problem has passed.`);
   }
@@ -657,6 +666,7 @@ exports.reportProblem = asyncHandler(async (req, res) => {
       receivedAt: null,
       payoutStatus: { $nin: ["queued", "paid"] },
       disputeLock: { $ne: true },
+      refundStatus: "none",
       $or: [
         { payoutTransferStatus: "failed" },
         { payoutTransferStatus: { $in: ["not_started", null] }, payoutTransferReference: { $in: ["", null] } },
