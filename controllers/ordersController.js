@@ -593,7 +593,7 @@ exports.confirmReceived = asyncHandler(async (req, res) => {
   );
   const payoutCanBecomeEligible = order.payment?.status === "paid" && sub.status === "delivered" && !activeRefundForThisSeller;
   const updated = await SubOrder.findOneAndUpdate(
-    { _id: sub._id, buyer: req.user.id, status: "delivered", receivedAt: null },
+    { _id: sub._id, buyer: req.user.id, status: "delivered", receivedAt: null, payoutStatus: { $nin: ["held", "queued", "paid"] } },
     { $set: { receivedAt: now, receivedBy: "buyer", payoutStatus: payoutCanBecomeEligible ? "eligible" : "held" } },
     { returnDocument: "after" }
   ).lean();
