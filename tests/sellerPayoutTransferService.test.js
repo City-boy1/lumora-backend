@@ -1,5 +1,89 @@
-[stdout cut: the last 4000 of 7176 bytes]
-erviceId = require.resolve("../services/sellerPayoutTransferService");
+const test = require("node:test");
+const assert = require("node:assert/strict");
+
+const sub = {
+  _id: "aaaaaaaaaaaaaaaaaaaaaaaa",
+  order: "bbbbbbbbbbbbbbbbbbbbbbbb",
+  seller: "cccccccccccccccccccccccc",
+  status: "delivered",
+  receivedAt: new Date("2026-12-01T10:00:00Z"),
+  payoutStatus: "eligible",
+  payoutTransferStatus: "not_started",
+  payoutTransferReference: "",
+  sellerAmount: 85,
+  refundedSellerAmount: 0,
+  refundStatus: "none",
+  disputeLock: false,
+};
+const order = { payment: { status: "paid" }, refunds: [] };
+const destination = {
+  status: "confirmed",
+  sellerConfirmedAt: new Date("2026-11-01T10:00:00Z"),
+  recipientRegistrationStatus: "created",
+  paystackRecipientCode: "RCP_TEST",
+  paystackRecipientId: "12345",
+};
+let providerStatus = "success";
+let initiateCount = 0;
+let lastInitiatedReference = "";
+let transferReference = "";
+let simulateTimeout = false;
+let transferStatus = "success";
+let service;
+
+function query(value) {
+  return { select() { return this; }, lean: async () => value };
+}
+
+function installMocks() {
+  const fakeSubOrder = {
+    findById: () => ({ lean: async () => sub }),
+    findOneAndUpdate: async (filter, update) => {
+      if (filter.payoutStatus !== sub.payoutStatus ||
+          filter.payoutTransferStatus !== sub.payoutTransferStatus ||
+          filter.disputeLock && sub.disputeLock) return null;
+      Object.assign(sub, update.$set);
+      return sub;
+    },
+    updateOne: async (filter, update) => {
+      if (filter.payoutTransferReference && filter.payoutTransferReference !== sub.payoutTransferReference) return { matchedCount: 0 };
+      Object.assign(sub, update.$set);
+      return { matchedCount: 1 };
+    },
+  };
+  const fakeShopOrder = { findById: () => query(order) };
+  const fakeDestination = { findOne: () => query(destination) };
+  const fakeDispute = { exists: async () => null };
+  const fakePayment = {
+    initiateSellerTransfer: async ({ reference }) => {
+      initiateCount += 1;
+      if (simulateTimeout) throw new Error("simulated network timeout");
+      lastInitiatedReference = reference;
+      transferReference = reference;
+      transferStatus = providerStatus;
+      return { status: providerStatus, domain: "test", transfer_code: "TRF_TEST", reference, amount: 8500, currency: "GHS", recipient: 12345 };
+    },
+    verifySellerTransfer: async (reference) => ({
+      status: transferStatus, domain: "test", reference,
+      amount: 8500, currency: "GHS", recipient: 12345,
+    }),
+    fetchTransferRecipient: async () => ({ id: 12345 }),
+    finalizeSellerTransfer: async () => ({ status: "success" }),
+  };
+  const fakeNotify = { notifyFinance: async () => {} };
+  const replacements = [
+    ["../models/subOrder", fakeSubOrder],
+    ["../models/shopOrder", fakeShopOrder],
+    ["../models/dispute", fakeDispute],
+    ["../models/sellerPayoutDestination", fakeDestination],
+    ["../services/paymentService", fakePayment],
+    ["../utils/financeNotify", fakeNotify],
+  ];
+  for (const [relative, exports] of replacements) {
+    const id = require.resolve(relative, { paths: [__dirname] });
+    require.cache[id] = { id, filename: id, loaded: true, exports };
+  }
+  const serviceId = require.resolve("../services/sellerPayoutTransferService");
   delete require.cache[serviceId];
   service = require("../services/sellerPayoutTransferService");
 }
