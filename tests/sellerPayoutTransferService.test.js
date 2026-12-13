@@ -60,6 +60,7 @@ function installMocks() {
       if (simulateTimeout) throw new Error("simulated network timeout");
       lastInitiatedReference = reference;
       transferReference = reference;
+      transferStatus = providerStatus;
       return { status: providerStatus, domain: "test", transfer_code: "TRF_TEST", reference, amount: 8500, currency: "GHS", recipient: 12345 };
     },
     verifySellerTransfer: async (reference) => ({
