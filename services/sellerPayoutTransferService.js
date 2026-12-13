@@ -78,6 +78,7 @@ async function initiateEligibleSellerPayout(subOrderId) {
     payoutStatus: "eligible",
     payoutTransferStatus: "not_started",
     payoutTransferReference: "",
+    refundStatus: { $in: ["none", "failed"] },
     status: "delivered",
     receivedAt: { $ne: null },
   }, {
