@@ -242,7 +242,7 @@ const updateCategory = async (req, res) => {
 
     if (!category) return res.status(404).json({ message: "Category not found" });
 
-    if (before.imageUrl && before.imageUrl !== imageUrl && before.imageUrl.startsWith("/uploads/categories/")) await deleteFile(before.imageUrl);
+    if (before.imageUrl && before.imageUrl !== imageUrl) await deleteFile(before.imageUrl);
 
     await logAudit(req, {
       action: "category_updated",
@@ -280,7 +280,7 @@ const deleteCategory = async (req, res) => {
 
     const category = await Category.findByIdAndDelete(req.params.id);
     if (!category) return res.status(404).json({ message: "Category not found" });
-    if (category.imageUrl && category.imageUrl.startsWith("/uploads/categories/")) await deleteFile(category.imageUrl);
+    if (category.imageUrl) await deleteFile(category.imageUrl);
 
     await logAudit(req, {
       action: "category_deleted",
