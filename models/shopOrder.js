@@ -4,6 +4,7 @@ const { Schema } = mongoose;
 const orderSchema = new Schema(
   {
     orderNumber: { type: String, required: true, unique: true },
+    orderStatus: { type: String, enum: ["PENDING_PAYMENT", "PAID_HELD", "DISPUTED", "REFUND_PENDING", "REFUNDED", "DISPUTE_RESOLVED"], default: "PENDING_PAYMENT", index: true },
     buyer: { type: Schema.Types.ObjectId, ref: "User", required: true },
     idempotencyKey: { type: String, required: true },
     address: {
