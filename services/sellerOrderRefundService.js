@@ -40,19 +40,33 @@ async function refundSellerAllocation(subOrderId, { actorId = null, actorRole = 
     if (completed) return { existing: true, reference: completed.reference, status: "processed" };
   }
 
-  const reserved = (order.refunds || []).filter((refund) => ACTIVE.includes(refund.status)).reduce((sum, refund) =>
+  const activeRefunds = (order.refunds || []).filter((refund) => ACTIVE.includes(refund.status));
+  const reserved = activeRefunds.reduce((sum, refund) =>
     sum + (refund.sellerAllocations || []).filter((allocation) => String(allocation.subOrder) === String(sub._id))
       .reduce((inner, allocation) => inner + Number(allocation.amount || 0), 0), 0);
+  const reservedProcessingFee = activeRefunds.reduce((sum, refund) =>
+    sum + (refund.sellerAllocations || []).filter((allocation) => String(allocation.subOrder) === String(sub._id))
+      .reduce((inner, allocation) => inner + Number(allocation.processingFeeDeduction || 0), 0), 0);
   const remaining = Math.round((Number(sub.subtotal || 0) - Number(sub.refundedSubtotal || 0) - reserved) * 100) / 100;
-  const amount = requestedAmount == null ? remaining : Math.round(Number(requestedAmount) * 100) / 100;
-  if (!Number.isFinite(amount) || amount <= 0 || amount > remaining) return { skipped: true, reason: "Refund amount must be greater than zero and no more than this seller remaining buyer-paid amount." };
+  const feeShare = Number(order.itemsTotal || 0) > 0
+    ? Math.round(Number(order.payment?.processingFee || 0) * Number(sub.subtotal || 0) / Number(order.itemsTotal) * 100) / 100
+    : 0;
+  const alreadyDeductedFee = (order.refunds || []).filter((refund) => refund.status === "processed")
+    .reduce((sum, refund) => sum + (refund.sellerAllocations || []).filter((allocation) => String(allocation.subOrder) === String(sub._id))
+      .reduce((inner, allocation) => inner + Number(allocation.processingFeeDeduction || 0), 0), 0);
+  const remainingFeeShare = Math.max(0, Math.round((feeShare - alreadyDeductedFee - reservedProcessingFee) * 100) / 100);
+  const includeSellerFaultFee = !allowDisputeResolution && !!sub.sellerFault && requestedAmount == null;
+  const productRefundAmount = requestedAmount == null ? remaining : Math.round(Number(requestedAmount) * 100) / 100;
+  const processingFeeAmount = includeSellerFaultFee ? remainingFeeShare : 0;
+  const amount = Math.round((productRefundAmount + processingFeeAmount) * 100) / 100;
+  if (!Number.isFinite(productRefundAmount) || productRefundAmount <= 0 || productRefundAmount > remaining) return { skipped: true, reason: "Refund amount must be greater than zero and no more than this seller remaining product balance." };
   if (allowDisputeResolution && sub.status !== "delivered") return { skipped: true, reason: "Dispute refunds are available only after delivery." };
 
   const subs = await SubOrder.find({ order: order._id })
     .select("seller store subtotal sellerAmount platformFee refundedSubtotal refundedSellerAmount refundedPlatformFee").lean();
   const reference = `LUM-AUTO-REF-${String(order._id)}-${crypto.randomBytes(6).toString("hex")}`;
   const record = {
-    reference, amount, ...buildRefundAllocation({ order, subs, amount, targetSubOrderId: sub._id }),
+    reference, amount, ...buildRefundAllocation({ order, subs, amount: productRefundAmount, targetSubOrderId: sub._id, processingFeeAmount }),
     currency: "GHS", status: "pending", reason: String(reason).slice(0, 300),
     adminNote: "Automatically initiated after seller cancellation or an approved dispute outcome.",
     initiatedBy: actorId, initiatedByRole: actorRole, initiatedAt: new Date(), updatedAt: new Date(),
@@ -74,7 +88,7 @@ async function refundSellerAllocation(subOrderId, { actorId = null, actorRole = 
         refunds: { $not: { $elemMatch: { status: { $in: ACTIVE }, "sellerAllocations.subOrder": sub._id } } },
         $expr: { $lte: [
           { $add: [{ $ifNull: ["$payment.refundedAmount", 0] }, { $ifNull: ["$payment.refundReservedAmount", 0] }, amount] },
-          { $add: ["$itemsTotal", { $ifNull: ["$deliveryFee", 0] }] },
+          { $ifNull: ["$payment.amount", { $add: ["$itemsTotal", { $ifNull: ["$deliveryFee", 0] }] }] },
         ] },
       }, {
         $inc: { "payment.refundReservedAmount": amount },
