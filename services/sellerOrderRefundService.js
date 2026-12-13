@@ -1,0 +1,111 @@
+const crypto = require("crypto");
+const ShopOrder = require("../models/shopOrder");
+const SubOrder = require("../models/subOrder");
+const Dispute = require("../models/dispute");
+const Notification = require("../models/notification");
+const { createRefund, fetchRefundByReference } = require("./paymentService");
+const { buildRefundAllocation } = require("./refundAllocation");
+
+const ACTIVE = ["pending", "processing", "needs_attention", "pending_review"];
+const stateOf = (value) => {
+  const valueState = String(value || "processing").toLowerCase().replace(/-/g, "_");
+  return ["pending", "processing", "needs_attention", "processed", "failed"].includes(valueState) ? valueState : "processing";
+};
+const apply = (reference, status, data) => require("../controllers/adminPaymentsController").applyRefundEvent(reference, status, data);
+
+async function notifyBoth(order, sub, title, message) {
+  try {
+    await Notification.insertMany([
+      { recipient: order.buyer, type: "general", title, message, link: `/dashboard/orders?order=${order._id}`, isRead: false, relatedOrder: order._id },
+      { recipient: sub.seller, type: "general", title, message, link: `/dashboard/sales?sub=${sub._id}`, isRead: false, relatedOrder: order._id },
+    ], { ordered: false });
+  } catch (error) { console.error("automatic refund notification failed:", error.message); }
+}
+
+async function refundCancelledSellerOrder(subOrderId, { actorId = null, actorRole = "system", reason = "Seller order cancelled" } = {}) {
+  const sub = await SubOrder.findById(subOrderId).lean();
+  if (!sub || sub.status !== "cancelled") return { skipped: true, reason: "Seller order is not cancelled." };
+  const order = await ShopOrder.findById(sub.order).lean();
+  if (!order || order.payment?.status !== "paid" || !order.payment?.reference) return { skipped: true, reason: "Original buyer payment is not confirmed yet." };
+  if (await Dispute.exists({ subOrder: sub._id, status: "open" })) return { skipped: true, reason: "An open dispute requires an admin decision." };
+  if (sub.payoutStatus === "paid" || sub.payoutTransferReference) return { skipped: true, reason: "A seller payout has already been sent or recorded." };
+
+  const active = (order.refunds || []).find((refund) => ACTIVE.includes(refund.status) &&
+    (refund.sellerAllocations || []).some((allocation) => String(allocation.subOrder) === String(sub._id)));
+  if (active) return { existing: true, reference: active.reference, status: active.status };
+
+  const reserved = (order.refunds || []).filter((refund) => ACTIVE.includes(refund.status)).reduce((sum, refund) =>
+    sum + (refund.sellerAllocations || []).filter((allocation) => String(allocation.subOrder) === String(sub._id))
+      .reduce((inner, allocation) => inner + Number(allocation.amount || 0), 0), 0);
+  const amount = Math.round((Number(sub.subtotal || 0) - Number(sub.refundedSubtotal || 0) - reserved) * 100) / 100;
+  if (amount <= 0) return { skipped: true, alreadyRefunded: true, reason: "No remaining buyer refund is due." };
+
+  const subs = await SubOrder.find({ order: order._id })
+    .select("seller store subtotal sellerAmount platformFee refundedSubtotal refundedSellerAmount refundedPlatformFee").lean();
+  const reference = `LUM-AUTO-REF-${String(order._id)}-${crypto.randomBytes(6).toString("hex")}`;
+  const record = {
+    reference, amount, ...buildRefundAllocation({ order, subs, amount, targetSubOrderId: sub._id }),
+    currency: "GHS", status: "pending", reason: String(reason).slice(0, 300),
+    adminNote: "Automatically initiated after an early seller-order cancellation.",
+    initiatedBy: actorId, initiatedByRole: actorRole, initiatedAt: new Date(), updatedAt: new Date(),
+  };
+
+  const claimed = await ShopOrder.findOneAndUpdate({
+    _id: order._id, "payment.status": "paid", "payment.reference": order.payment.reference,
+    refunds: { $not: { $elemMatch: { status: { $in: ACTIVE }, "sellerAllocations.subOrder": sub._id } } },
+    $expr: { $lte: [{ $add: [{ $ifNull: ["$payment.refundedAmount", 0] }, { $ifNull: ["$payment.refundReservedAmount", 0] }, amount] }, "$grandTotal"] },
+  }, {
+    $inc: { "payment.refundReservedAmount": amount },
+    $set: { "payment.refundStatus": "processing" },
+    $push: { refunds: record },
+  }, { new: true });
+
+  if (!claimed) {
+    const latest = await ShopOrder.findById(order._id).lean();
+    const duplicate = (latest?.refunds || []).find((refund) => ACTIVE.includes(refund.status) &&
+      (refund.sellerAllocations || []).some((allocation) => String(allocation.subOrder) === String(sub._id)));
+    if (duplicate) return { existing: true, reference: duplicate.reference, status: duplicate.status };
+    return { skipped: true, reason: "Refund balance changed concurrently; no duplicate refund was sent." };
+  }
+
+  await SubOrder.updateOne({ _id: sub._id, status: "cancelled" }, { $set: { refundStatus: "processing", refundReference: reference, refundAmount: amount } });
+  try {
+    const response = await createRefund({
+      transaction: String(order.payment.gatewayTransactionId || order.payment.reference),
+      amount: Math.round(amount * 100), reference,
+      customerNote: "Refund for cancelled seller order " + order.orderNumber,
+      merchantNote: "LUMORA automatic cancellation refund " + String(sub._id),
+    });
+    const status = stateOf(response?.status);
+    await apply(reference, status, response);
+    await notifyBoth(order, sub, status === "processed" ? "Refund completed" : "Refund started",
+      status === "processed"
+        ? `GHS ${amount.toFixed(2)} for the cancelled ${sub.store?.name || "seller"} order has been returned to your original payment method.`
+        : `A refund of GHS ${amount.toFixed(2)} for the cancelled ${sub.store?.name || "seller"} order has been submitted. Status: ${status.replace(/_/g, " ")}. Other sellers' orders continue normally.`);
+    return { initiated: true, reference, status };
+  } catch (error) {
+    if (Number(error?.statusCode) >= 400 && Number(error?.statusCode) < 500) {
+      await apply(reference, "failed");
+      await SubOrder.updateOne({ _id: sub._id, refundReference: reference }, { $set: { refundStatus: "failed" } });
+      await notifyBoth(order, sub, "Refund needs attention",
+        `Paystack rejected the automatic GHS ${amount.toFixed(2)} refund for order ${order.orderNumber}. The amount remains recorded and needs admin attention; no other seller's funds are affected.`);
+      return { initiated: false, reference, status: "failed", reason: error.message };
+    }
+    try {
+      const found = await fetchRefundByReference(reference);
+      if (found) {
+        const status = stateOf(found.status);
+        await apply(reference, status, found);
+        return { initiated: true, reconciled: true, reference, status };
+      }
+    } catch (lookupError) { console.error("automatic refund reconciliation failed:", lookupError.message); }
+    await ShopOrder.updateOne({ _id: order._id, "refunds.reference": reference, "refunds.status": "pending" },
+      { $set: { "refunds.$.status": "needs_attention", "refunds.$.updatedAt": new Date(), "payment.refundStatus": "needs_attention" } });
+    await SubOrder.updateOne({ _id: sub._id, refundReference: reference }, { $set: { refundStatus: "needs_attention" } });
+    await notifyBoth(order, sub, "Refund being checked",
+      `LUMORA submitted the GHS ${amount.toFixed(2)} refund for order ${order.orderNumber}, but Paystack's response is not confirmed yet. The amount is reserved and will not be sent twice. Other seller orders continue normally.`);
+    return { initiated: false, needsReview: true, reference, status: "needs_attention" };
+  }
+}
+
+module.exports = { refundCancelledSellerOrder };
