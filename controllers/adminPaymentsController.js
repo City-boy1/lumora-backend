@@ -2,7 +2,6 @@ const mongoose = require("mongoose");
 const ShopOrder = require("../models/shopOrder");
 const SubOrder = require("../models/subOrder");
 const SellerPayoutDestination = require("../models/sellerPayoutDestination");
-const { decrypt } = require("../services/payoutDestinationCrypto");
 const crypto = require("crypto");
 const { createRefund, retryRefund, listRefundBanks, resolveBankAccount, fetchRefundByReference, fetchRefundById, fetchRefundsForTransaction, verifySellerTransfer } = require("../services/paymentService");
 const { asyncHandler, oneOf, parsePage, optionalQueryText, escapeRegex } = require("../utils/validate");
@@ -384,7 +383,7 @@ exports.listSellerPayouts = asyncHandler(async (req, res) => {
   const [disputeRows, destinations] = await Promise.all([
     rows.length ? Dispute.find({ subOrder: { $in: rows.map((row) => row._id) }, status: "open" }).select("subOrder").lean() : [],
     rows.length ? SellerPayoutDestination.find({ seller: { $in: [...new Set(rows.map((row) => String(row.seller?._id || row.seller)))] } })
-      .select("seller method providerName accountLast4 status sellerConfirmedAt +accountNameEncrypted +accountNumberEncrypted").lean() : [],
+      .select("seller method providerName accountLast4 status sellerConfirmedAt accountNameEncrypted").lean() : [],
   ]);
   const destinationBySeller = new Map(destinations.map((destination) => [String(destination.seller), destination]));
   const disputed = new Set(disputeRows.map((row) => String(row.subOrder)));
@@ -399,10 +398,10 @@ exports.listSellerPayouts = asyncHandler(async (req, res) => {
           return {
             method: destination.method,
             providerName: destination.providerName,
-            accountName: decrypt(destination.accountNameEncrypted),
-            accountNumber: decrypt(destination.accountNumberEncrypted),
+            accountName: destination.accountNameEncrypted ? require("../services/payoutDestinationCrypto").decrypt(destination.accountNameEncrypted) : "",
             accountLast4: destination.accountLast4,
-            confirmed: destination.status === "confirmed" && !!destination.sellerConfirmedAt,
+            maskedAccountNumber: "**** " + destination.accountLast4,
+            confirmed: destination.status === "confirmed" && !!destination.sellerConfirmedAt && !!destination.accountLast4,
           };
         })(),
         orderNumber: order?.orderNumber || "",
