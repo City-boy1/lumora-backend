@@ -290,7 +290,7 @@ exports.createOrder = asyncHandler(async (req, res) => {
       product: p._id,
       variant: v._id,
       title: p.title,
-      image: p.imgUrl || "",
+      image: v.imageUrl || p.imgUrl || "",
       color: v.color || "",
       size: v.size || "",
       unitPrice: v.price,
