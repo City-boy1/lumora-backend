@@ -143,7 +143,7 @@ exports.resolveDispute = asyncHandler(async (req, res) => {
   if (status === "resolved_refund") {
     refund = await refundSellerAllocation(sub._id, { amount: refundAmount, allowDisputeResolution: true, actorId: req.user.id, actorRole: "admin", reason: note.trim() });
     if (refund.skipped) throw new HttpError(409, refund.reason || "The refund could not be prepared.");
-  } else if (status === "resolved_no_action") {
+  } else if (["resolved_no_action", "closed"].includes(status)) {
     const hasOtherOpenDispute = await Dispute.exists({ subOrder: sub._id, status: "open" });
     if (!hasOtherOpenDispute && order.payment?.status === "paid" && sub.status === "delivered") {
       await SubOrder.updateOne({ _id: sub._id, status: "delivered", payoutStatus: "held" }, { $set: { payoutStatus: sub.receivedAt ? "eligible" : "not_ready" } });
