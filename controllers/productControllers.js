@@ -294,6 +294,8 @@ const getProducts = async (req, res) => {
  
     // ---- 3a. Old behaviour: everything, no paging ----
     if (!paginated) {
+      // Legacy array response, but never allow an unbounded catalogue read.
+      pipeline.push({ $limit: limitNum });
       const items = await Product.aggregate(pipeline);
       await populateCategory(items);
       return send(await attachStores(items));
