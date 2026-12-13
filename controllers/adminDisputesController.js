@@ -426,10 +426,10 @@ exports.resolveDisputeSplit = asyncHandler(async (req, res) => {
       actorRole: "admin",
       reason: note,
     });
-    if (refund.skipped || (refund.status === "failed" && !refund.existing)) {
+    if (refund.skipped) {
       await Dispute.updateOne({ _id: id, status: "resolving_split" }, { $set: { status: "open" }, $unset: { resolution: 1 } });
       await SubOrder.updateOne({ _id: sub._id, disputeLock: true }, { $set: { disputeLock: false, payoutStatus: "held" } });
-      throw new HttpError(409, refund.reason || "Paystack did not accept the buyer refund. The seller balance remains held.");
+      throw new HttpError(409, refund.reason || "Paystack refund could not be prepared. The seller balance remains held.");
     }
     await Dispute.updateOne(
       { _id: id, status: "resolving_split" },
@@ -440,7 +440,10 @@ exports.resolveDisputeSplit = asyncHandler(async (req, res) => {
     if (latestRefund?.status !== "processed") {
       await logAudit(req, { action: "dispute_split_staged", targetType: "dispute", targetId: id, targetLabel: "Order " + current.orderNumber, reason: note,
         meta: { buyerShareAmount: split.buyerShareAmount, sellerShareAmount: split.sellerShareAmount, platformCommission: split.platformCommission, sellerNetPayout: split.sellerNetPayout, refundReference: refund.reference || "", refundStatus: latestRefund?.status || refund.status || "processing" } });
-      return res.status(202).json({ ok: true, status: "resolving_split", split, refund: { ...refund, status: latestRefund?.status || refund.status }, message: "Buyer refund submitted. Seller payout remains held until Paystack confirms the refund." });
+      const message = latestRefund?.status === "failed" || refund.status === "failed"
+        ? "Paystack could not complete the buyer refund. In STARTER_PIN mode, use the manual refund action in Payments after sending the buyer's money externally. Seller payout remains held."
+        : "Buyer refund submitted. Seller payout remains held until Paystack confirms the refund.";
+      return res.status(202).json({ ok: true, status: "resolving_split", split, refund: { ...refund, status: latestRefund?.status || refund.status }, message });
     }
   }
 
