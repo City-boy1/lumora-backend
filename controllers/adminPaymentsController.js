@@ -13,7 +13,7 @@ async function refreshRefundBlockedPayouts(orderId) {
   const order = await ShopOrder.findById(orderId).select("payment.status refunds").lean();
   if (!order) return;
   const subs = await SubOrder.find({ order: orderId, payoutStatus: { $nin: ["queued", "paid"] } })
-    .select("_id status receivedAt sellerAmount refundedSellerAmount").lean();
+    .select("_id status receivedAt sellerAmount refundedSellerAmount refundStatus").lean();
   if (!subs.length) return;
   const openDisputes = await Dispute.find({ subOrder: { $in: subs.map((sub) => sub._id) }, status: { $in: ["open", "resolving_refund"] } })
     .select("subOrder").lean();
@@ -27,9 +27,11 @@ async function refreshRefundBlockedPayouts(orderId) {
       (refund.sellerAllocations || []).some((allocation) => String(allocation.subOrder) === String(sub._id))
     );
     const hasDispute = disputed.has(String(sub._id));
+    const failedOrUncertainSellerRefund = ["processing", "needs_attention", "failed"].includes(sub.refundStatus);
+    const refundBlocked = activeRefund || failedOrUncertainSellerRefund;
     const eligible = canRelease && sub.status === "delivered" && !!sub.receivedAt &&
-      net > 0 && !hasDispute && !activeRefund;
-    const nextPayoutStatus = eligible ? "eligible" : (hasDispute || activeRefund ? "held" : "not_ready");
+      net > 0 && !hasDispute && !refundBlocked;
+    const nextPayoutStatus = eligible ? "eligible" : (hasDispute || refundBlocked ? "held" : "not_ready");
     await SubOrder.updateOne(
       { _id: sub._id, payoutStatus: { $nin: ["queued", "paid"] } },
       { $set: { payoutStatus: nextPayoutStatus } }
