@@ -206,7 +206,7 @@ async function initiateSellerTransfer({ amount, recipientCode, reference, reason
 }
 
 async function verifySellerTransfer(reference) {
-  if (typeof reference !== "string" || !/^lumora-[a-z0-9_-]{16,45}$/.test(reference)) throw new Error("A valid transfer reference is required.");
+  if (typeof reference !== "string" || !/^[a-zA-Z0-9_-]{4,120}$/.test(reference)) throw new Error("A valid transfer reference is required.");
   return requestPaystack(`/transfer/verify/${encodeURIComponent(reference)}`);
 }
 
