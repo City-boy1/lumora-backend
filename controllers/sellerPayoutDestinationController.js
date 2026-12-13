@@ -1,7 +1,7 @@
 const SellerPayoutDestination = require("../models/sellerPayoutDestination");
 const { encrypt, decrypt } = require("../services/payoutDestinationCrypto");
 const { logAudit } = require("../utils/audit");
-const { listPayoutProviders, createTransferRecipient } = require("../services/paymentService");
+const { listPayoutProviders, createTransferRecipient, createSellerSubaccount, resolveBankAccount } = require("../services/paymentService");
 const { PAYOUT_MODES, getPayoutMode } = require("../services/payoutMode");
 
 const clean = (value, max = 100) => typeof value === "string" ? value.trim().slice(0, max) : "";
@@ -57,7 +57,7 @@ exports.saveMyPayoutDestination = async (req, res) => {
   const method = clean(req.body?.method, 20);
   const providerName = clean(req.body?.providerName, 100);
   const providerCode = clean(req.body?.providerCode, 30);
-  const accountName = clean(req.body?.accountName, 100);
+  let accountName = clean(req.body?.accountName, 100);
   let accountNumber = clean(req.body?.accountNumber, 30).replace(/[ ()-]/g, "");
 
   if (req.body?.confirmResponsibility !== true) {
@@ -78,8 +78,8 @@ exports.saveMyPayoutDestination = async (req, res) => {
   if (accountName.length < 2) return res.status(400).json({ message: "Enter the account holder's name." });
 
   const existing = await SellerPayoutDestination.findOne({ seller: req.user.id })
-    .select("+accountNumberEncrypted +accountNameEncrypted");
-  if (existing && existing.recipientRegistrationStatus === "created" && existing.paystackRecipientCode) {
+    .select("+accountNumberEncrypted +accountNameEncrypted +paystackSubaccountCode +paystackSubaccountId");
+  if (existing && ((existing.recipientRegistrationStatus === "created" && existing.paystackRecipientCode) || existing.paystackSubaccountCode)) {
     const nextEditableAt = getNextEditableAt(existing);
     if (nextEditableAt && nextEditableAt.getTime() > Date.now()) {
       return res.status(429).json({
@@ -96,6 +96,18 @@ exports.saveMyPayoutDestination = async (req, res) => {
   if (method === "bank" && !/^\d{6,20}$/.test(accountNumber)) return res.status(400).json({ message: "Enter a valid bank account number." });
   if (method === "mobile_money" && !/^(?:0\d{9}|\+?233\d{9})$/.test(accountNumber)) return res.status(400).json({ message: "Enter a valid Ghana Mobile Money number (e.g. 0241234567 or +233241234567)." });
 
+  if (method === "bank") {
+    let resolved;
+    try { resolved = await resolveBankAccount({ accountNumber, bankCode: providerCode }); }
+    catch (error) { return res.status(422).json({ message: "Paystack could not verify this Ghana bank account. Check the bank and account number before saving." }); }
+    const normalizeName = (value) => String(value || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+    if (normalizeName(accountName) !== normalizeName(resolved.accountName)) {
+      return res.status(409).json({ code: "BANK_ACCOUNT_NAME_MISMATCH", resolvedAccountName: resolved.accountName, message: "The bank account name returned by Paystack does not match the name you entered. Use the verified account name before saving." });
+    }
+    accountName = resolved.accountName;
+    accountNumber = resolved.accountNumber;
+  }
+
   let recipient = null;
   if (getPayoutMode() === PAYOUT_MODES.REGISTERED_AUTO) {
     try {
@@ -108,6 +120,33 @@ exports.saveMyPayoutDestination = async (req, res) => {
       });
     } catch (error) {
       return res.status(502).json({ message: "Paystack could not register this payout destination. Registered-auto payouts require an active Paystack Transfers account. Your existing payout details have not been changed." });
+    }
+  }
+
+  let subaccount = null;
+  let subaccountRegistrationStatus = method === "mobile_money" ? "unsupported_mobile_money" : "failed";
+  if (method === "bank") {
+    const sameExistingBank = existing && existing.method === "bank" && existing.providerCode === providerCode &&
+      decrypt(existing.accountNumberEncrypted) === accountNumber;
+    if (sameExistingBank && existing.paystackSubaccountCode) {
+      subaccount = { subaccountCode: existing.paystackSubaccountCode, subaccountId: existing.paystackSubaccountId || "" };
+      subaccountRegistrationStatus = "created";
+    } else {
+      try {
+        subaccount = await createSellerSubaccount({
+          businessName: providerName + " · " + accountName,
+          accountNumber,
+          bankCode: providerCode,
+          percentageCharge: 15,
+          email: req.user.email || "",
+          contactName: accountName,
+          metadata: { sellerId: String(req.user.id), payoutMethod: method, escrowAttached: false },
+        });
+        subaccountRegistrationStatus = "created";
+      } catch (error) {
+        console.error("Paystack seller subaccount registration failed:", error.message);
+        subaccountRegistrationStatus = "failed";
+      }
     }
   }
 
@@ -128,6 +167,9 @@ exports.saveMyPayoutDestination = async (req, res) => {
     recipientRegistrationStatus: recipient ? "created" : "not_started",
     paystackRecipientCode: recipient?.recipientCode || "",
     paystackRecipientId: recipient?.recipientId || "",
+    paystackSubaccountCode: subaccount?.subaccountCode || "",
+    paystackSubaccountId: subaccount?.subaccountId || "",
+    subaccountRegistrationStatus,
     ownershipMatchStatus: "matched",
     manualReviewStatus: "approved",
     verificationMethod: "seller_phone_otp",
