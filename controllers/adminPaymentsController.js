@@ -158,6 +158,7 @@ exports.listPaymentOversight = asyncHandler(async (req, res) => {
       grandTotal: order.grandTotal,
       itemsTotal: order.itemsTotal,
       deliveryFee: order.deliveryFee,
+      processingFee: Number(order.payment?.processingFee || 0),
       sellerBreakdown: subsByOrder.get(String(order._id)) || [],
       payment: {
         provider: order.payment?.provider || "",
@@ -169,9 +170,10 @@ exports.listPaymentOversight = asyncHandler(async (req, res) => {
         refundStatus: order.payment?.refundStatus || "none",
         gatewayTransactionId: order.payment?.gatewayTransactionId || "",
         initializationStatus: order.payment?.initializationStatus || "not_started",
+        gatewayFee: Number(order.payment?.gatewayFee || 0),
         refundedAmount: Number(order.payment?.refundedAmount || 0),
         refundReservedAmount: Number(order.payment?.refundReservedAmount || 0),
-        refundableAmount: Math.max(0, Math.round((Number(order.grandTotal || 0) - Number(order.payment?.refundedAmount || 0) - Number(order.payment?.refundReservedAmount || 0)) * 100) / 100),
+        refundableAmount: Math.max(0, Math.round(((Number(order.itemsTotal || 0) + Number(order.deliveryFee || 0)) - Number(order.payment?.refundedAmount || 0) - Number(order.payment?.refundReservedAmount || 0)) * 100) / 100),
         refunds: (order.refunds || []).map((refund) => ({
           reference: refund.reference,
           paystackRefundId: refund.paystackRefundId || "",
@@ -231,14 +233,18 @@ exports.getPaymentDetail = asyncHandler(async (req, res) => {
       buyer: order.buyer ? { name: order.buyer.name || "", email: order.buyer.email || "", phone: order.buyer.phone || "" } : null,
       address: order.address || null, phone: order.phone || "",
       itemsTotal: Number(order.itemsTotal || 0), deliveryFee: Number(order.deliveryFee || 0), grandTotal: Number(order.grandTotal || 0),
+      processingFee: Number(order.payment?.processingFee || 0),
       payment: {
         provider: order.payment?.provider || "", method: order.payment?.method || "", status: order.payment?.status || "unknown",
         reference: order.payment?.reference || "", gatewayTransactionId: order.payment?.gatewayTransactionId || "",
         channel: order.payment?.channel || "", paidAt: order.payment?.paidAt || null,
         initializationStatus: order.payment?.initializationStatus || "not_started",
+        baseAmount: Number(order.payment?.baseAmount || (Number(order.itemsTotal || 0) + Number(order.deliveryFee || 0))),
+        processingFee: Number(order.payment?.processingFee || 0),
+        gatewayFee: Number(order.payment?.gatewayFee || 0),
         refundStatus: order.payment?.refundStatus || "none", refundedAmount: Number(order.payment?.refundedAmount || 0),
         refundReservedAmount: Number(order.payment?.refundReservedAmount || 0),
-        refundableAmount: Math.max(0, Math.round((Number(order.grandTotal || 0) - Number(order.payment?.refundedAmount || 0) - Number(order.payment?.refundReservedAmount || 0)) * 100) / 100),
+        refundableAmount: Math.max(0, Math.round(((Number(order.itemsTotal || 0) + Number(order.deliveryFee || 0)) - Number(order.payment?.refundedAmount || 0) - Number(order.payment?.refundReservedAmount || 0)) * 100) / 100),
         refunds: (order.refunds || []).map((refund) => ({
           reference: refund.reference, paystackRefundId: refund.paystackRefundId || "", amount: Number(refund.amount || 0),
           status: refund.status, reason: refund.reason || "", adminNote: refund.adminNote || "",
@@ -664,7 +670,7 @@ exports.initiateOrderRefund = asyncHandler(async (req, res) => {
     .reduce((inner, allocation) => inner + Number(allocation.amount || 0), 0), 0);
   const targetRefundable = Math.max(0, Math.round((Number(targetSub.subtotal || 0) - Number(targetSub.refundedSubtotal || 0) - reservedForTarget) * 100) / 100);
   if (amount > targetRefundable) throw new HttpError(409, "The refund exceeds the remaining amount for this cancelled seller order.");
-  const orderRefundable = Math.max(0, Number(order.grandTotal || 0) - Number(order.payment?.refundedAmount || 0) - Number(order.payment?.refundReservedAmount || 0));
+  const orderRefundable = Math.max(0, Number(order.itemsTotal || 0) + Number(order.deliveryFee || 0) - Number(order.payment?.refundedAmount || 0) - Number(order.payment?.refundReservedAmount || 0));
   if (amount > orderRefundable) throw new HttpError(409, "The refund exceeds the remaining amount paid by the buyer.");
 
   const current = await ShopOrder.findOneAndUpdate(
@@ -679,7 +685,7 @@ exports.initiateOrderRefund = asyncHandler(async (req, res) => {
           { $ifNull: ["$payment.refundReservedAmount", 0] },
           amount,
         ] },
-        "$grandTotal",
+        { $add: ["$itemsTotal", { $ifNull: ["$deliveryFee", 0] }] },
       ] },
     },
     {
@@ -856,7 +862,7 @@ exports.applyRefundEvent = async (reference, status, providerData = {}) => {
           }
         }
 
-        const remaining = Math.max(0, Number(updated.grandTotal) - Number(updated.payment?.refundedAmount || 0));
+        const remaining = Math.max(0, Number(updated.itemsTotal || 0) + Number(updated.deliveryFee || 0) - Number(updated.payment?.refundedAmount || 0));
         const hasActive = updated.refunds.some((item) =>
           item.reference !== reference && ["pending", "processing", "needs_attention", "pending_review"].includes(item.status)
         );
@@ -916,7 +922,7 @@ exports.applyRefundEvent = async (reference, status, providerData = {}) => {
       await SubOrder.updateOne({ _id: allocation.subOrder, order: order._id }, { $set: { refundStatus: "failed", refundReference: reference, refundAmount: Number(allocation.amount || 0) } });
     }
     const active = updated.refunds.some((item) => ["pending", "processing", "needs_attention", "pending_review"].includes(item.status));
-    const remainingRefundable = Number(updated.grandTotal) - Number(updated.payment?.refundedAmount || 0);
+    const remainingRefundable = Number(updated.itemsTotal || 0) + Number(updated.deliveryFee || 0) - Number(updated.payment?.refundedAmount || 0);
     await ShopOrder.updateOne(
       { _id: updated._id },
       { $set: { "payment.refundStatus": active ? "processing" : Number(updated.payment?.refundedAmount || 0) > 0 ? "partially_refunded" : "failed" } }
