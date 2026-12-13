@@ -96,87 +96,56 @@ exports.listDisputes = asyncHandler(async (req, res) => {
 exports.resolveDispute = asyncHandler(async (req, res) => {
   const { id } = req.params;
   if (!mongoose.isValidObjectId(id)) throw new HttpError(400, "Invalid dispute id");
+  const status = req.body?.status;
+  const note = req.body?.adminNote;
+  if (typeof status !== "string" || !RESOLUTIONS.includes(status)) throw new HttpError(400, "Choose an outcome");
+  if (typeof note !== "string" || note.trim().length < 3 || note.trim().length > 500) throw new HttpError(400, "Add a note of 3 to 500 characters");
 
-  const status = req.body && req.body.status;
-  const note = req.body && req.body.adminNote;
-  if (typeof status !== "string" || !RESOLUTIONS.includes(status)) {
-    throw new HttpError(400, "Choose an outcome");
-  }
-  if (typeof note !== "string" || note.trim().length < 3 || note.trim().length > 500) {
-    throw new HttpError(400, "Add a note of 3 to 500 characters");
-  }
-
-  // Atomic: only an OPEN dispute can be resolved, and only once.
-  const dispute = await Dispute.findOneAndUpdate(
-    { _id: id, status: "open" },
-    {
-      $set: {
-        status,
-        adminNote: note.trim(),
-        resolvedBy: req.user.id,
-        resolvedAt: new Date(),
-      },
-    },
-    { returnDocument: "after" }
-  ).lean();
-
-  if (!dispute) {
+  const current = await Dispute.findOne({ _id: id, status: "open" }).lean();
+  if (!current) {
     const exists = await Dispute.exists({ _id: id });
     if (!exists) throw new HttpError(404, "Dispute not found");
     throw new HttpError(409, "This dispute has already been resolved");
   }
+  const sub = await SubOrder.findById(current.subOrder).lean();
+  const order = await ShopOrder.findById(current.order).lean();
+  if (!sub || !order) throw new HttpError(404, "The seller order or payment record could not be found");
 
-    await logAudit(req, {
-    action: "dispute_resolved",
-    targetType: "dispute",
-    targetId: dispute._id,
-    targetLabel: `Order ${dispute.orderNumber}`,
-    reason: dispute.adminNote,
-    meta: { outcome: status },
-  });
-
-  // This records a refund decision for operations review only. Never mark a
-  // Paystack charge refunded until the provider confirms the actual refund.
+  let refundAmount = 0;
   if (status === "resolved_refund") {
-    await logAudit(req, {
-      action: "refund_marked_for_review",
-      targetType: "order",
-      targetId: dispute.order,
-      targetLabel: `Order ${dispute.orderNumber}`,
-      reason: "Dispute decision requires a provider-confirmed refund review.",
-    });
-    await ShopOrder.updateOne(
-      { _id: dispute.order, "payment.status": "paid" },
-      { $set: { "payment.refundStatus": "pending_review" } }
-    );
+    if (order.payment?.status !== "paid" || sub.status !== "delivered") throw new HttpError(409, "A dispute refund requires a paid and delivered seller order.");
+    refundAmount = Number(req.body?.refundAmount);
+    const reserved = (order.refunds || []).filter((refund) => ["pending", "processing", "needs_attention", "pending_review"].includes(refund.status))
+      .reduce((sum, refund) => sum + (refund.sellerAllocations || []).filter((allocation) => String(allocation.subOrder) === String(sub._id)).reduce((inner, allocation) => inner + Number(allocation.amount || 0), 0), 0);
+    const remaining = Math.max(0, Number(sub.subtotal || 0) - Number(sub.refundedSubtotal || 0) - reserved);
+    if (!Number.isFinite(refundAmount) || refundAmount <= 0 || refundAmount > remaining) throw new HttpError(400, "Enter a refund amount within this seller order remaining balance.");
   }
 
-  // Notify both sides. Account-critical, so no user switches. Never blocks the result.
+  const dispute = await Dispute.findOneAndUpdate({ _id: id, status: "open" },
+    { $set: { status, adminNote: note.trim(), resolvedBy: req.user.id, resolvedAt: new Date() } },
+    { returnDocument: "after" }).lean();
+  if (!dispute) throw new HttpError(409, "This dispute was resolved by another admin. Refresh and review the latest status.");
+
+  let refund = null;
+  if (status === "resolved_refund") {
+    refund = await refundSellerAllocation(sub._id, { amount: refundAmount, allowDisputeResolution: true, actorId: req.user.id, actorRole: "admin", reason: note.trim() });
+    if (refund.skipped) throw new HttpError(409, refund.reason || "The refund could not be prepared.");
+  } else if (status === "resolved_no_action") {
+    const hasOtherOpenDispute = await Dispute.exists({ subOrder: sub._id, status: "open" });
+    if (!hasOtherOpenDispute && order.payment?.status === "paid" && sub.status === "delivered") {
+      await SubOrder.updateOne({ _id: sub._id, status: "delivered", payoutStatus: "held" }, { $set: { payoutStatus: sub.receivedAt ? "eligible" : "not_ready" } });
+    }
+  }
+
+  await logAudit(req, { action: "dispute_resolved", targetType: "dispute", targetId: dispute._id, targetLabel: `Order ${dispute.orderNumber}`, reason: dispute.adminNote, meta: { outcome: status, refundAmount: status === "resolved_refund" ? refundAmount : 0 } });
   try {
-    const text = OUTCOME_TEXT[status];
+    const outcomeText = status === "resolved_refund"
+      ? `was resolved with a buyer refund of GHS ${refundAmount.toFixed(2)}`
+      : status === "resolved_no_action" ? "was resolved in the seller's favour; the seller balance can now be paid when eligible" : "was closed without a financial change";
     await Notification.insertMany([
-      {
-        recipient: dispute.buyer,
-        type: "general",
-        title: "Your reported problem was reviewed",
-        message: `Your report on order ${dispute.orderNumber} ${text}. Note from our team: ${dispute.adminNote}`,
-        link: `/dashboard/orders?order=${dispute.order}`,
-        isRead: false,
-        relatedOrder: dispute.order,
-      },
-      {
-        recipient: dispute.seller,
-        type: "general",
-        title: "A dispute on your order was reviewed",
-        message: `The dispute on order ${dispute.orderNumber} ${text}. Note from our team: ${dispute.adminNote}`,
-        link: `/dashboard/sales?sub=${dispute.subOrder}`,
-        isRead: false,
-        relatedOrder: dispute.order,
-      },
+      { recipient: dispute.buyer, type: "general", title: "Your reported problem was reviewed", message: `Your report on order ${dispute.orderNumber} ${outcomeText}. Note from our team: ${dispute.adminNote}`, link: `/dashboard/orders?order=${dispute.order}`, isRead: false, relatedOrder: dispute.order },
+      { recipient: dispute.seller, type: "general", title: "A dispute on your order was reviewed", message: `The dispute on order ${dispute.orderNumber} ${outcomeText}. Note from our team: ${dispute.adminNote}`, link: `/dashboard/sales?sub=${dispute.subOrder}`, isRead: false, relatedOrder: dispute.order },
     ]);
-  } catch (err) {
-    console.error("dispute notification failed:", err.message);
-  }
-
-  res.json({ dispute: { _id: dispute._id, status: dispute.status, adminNote: dispute.adminNote, resolvedAt: dispute.resolvedAt } });
+  } catch (err) { console.error("dispute notification failed:", err.message); }
+  res.json({ dispute: { _id: dispute._id, status: dispute.status, adminNote: dispute.adminNote, resolvedAt: dispute.resolvedAt }, refund });
 });
