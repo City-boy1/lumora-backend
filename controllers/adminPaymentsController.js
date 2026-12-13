@@ -394,7 +394,7 @@ exports.listSellerPayouts = asyncHandler(async (req, res) => {
   const [disputeRows, destinations] = await Promise.all([
     rows.length ? Dispute.find({ subOrder: { $in: rows.map((row) => row._id) }, status: "open" }).select("subOrder").lean() : [],
     rows.length ? SellerPayoutDestination.find({ seller: { $in: [...new Set(rows.map((row) => String(row.seller?._id || row.seller)))] } })
-      .select("seller method providerName accountLast4 status sellerConfirmedAt accountNameEncrypted").lean() : [],
+      .select("seller method providerName accountLast4 status sellerConfirmedAt +accountNameEncrypted").lean() : [],
   ]);
   const destinationBySeller = new Map(destinations.map((destination) => [String(destination.seller), destination]));
   const disputed = new Set(disputeRows.map((row) => String(row.subOrder)));
