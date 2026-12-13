@@ -339,6 +339,17 @@ exports.initiateSellerTransfer = asyncHandler(async (req, res) => {
   res.status(202).json({ message: "Paystack seller transfer submitted.", payout: result });
 });
 
+exports.finalizeSellerTransfer = asyncHandler(async (req, res) => {
+  const id = requireObjectId(req.params.id, "sub-order id");
+  const otp = String(req.body?.otp || "").trim();
+  if (!/^\d{6}$/.test(otp)) throw new HttpError(400, "Enter the six-digit Paystack transfer approval code.");
+  const { finalizeSellerPayout } = require("../services/sellerPayoutTransferService");
+  const result = await finalizeSellerPayout(id, otp);
+  if (result.skipped) throw new HttpError(409, result.reason || "Transfer approval could not be completed.");
+  await logAudit(req, { action: "seller_payout_otp_finalized", targetType: "subOrder", targetId: id, reason: "Admin finalized Paystack transfer approval from the LUMORA dashboard.", meta: { reference: result.reference, status: result.status } });
+  res.json({ message: "Paystack transfer approval submitted.", payout: result });
+});
+
 exports.retrySellerTransfer = asyncHandler(async (req, res) => {
   const id = requireObjectId(req.params.id, "sub-order id");
   const { retryFailedSellerPayout } = require("../services/sellerPayoutTransferService");
