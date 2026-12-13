@@ -260,7 +260,7 @@ async function reconcileSellerPayout(subOrderId) {
     if (sub.payoutTransferStatus !== (testMode ? "test_success" : "success")) await notifyFinance({ subOrderId, stage: testMode ? "payout_test_success" : "payout_success" });
     return { reconciled: true, status: "success" };
   }
-  if (["otp", "received"].includes(status)) {
+  if (status === "otp") {
     await SubOrder.updateOne({ _id: subOrderId, payoutTransferReference: sub.payoutTransferReference }, {
       $set: { payoutTransferStatus: "awaiting_approval", payoutTransferUpdatedAt: new Date(), payoutTransferFailureReason: "Paystack requires an additional approval before this transfer can proceed." },
     });
