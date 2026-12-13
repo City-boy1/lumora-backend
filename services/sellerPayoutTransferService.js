@@ -191,7 +191,7 @@ async function retryFailedSellerPayout(subOrderId) {
     const status = String(result?.status || "").toLowerCase();
     let next = ["success", "successful"].includes(status) ? "success"
       : ["failed", "reversed", "abandoned", "rejected", "blocked"].includes(status) ? "failed"
-      : ["otp", "received"].includes(status) ? "awaiting_approval" : "processing";
+      : status === "otp" ? "awaiting_approval" : "processing";
     if (next === "success") {
       const check = await verifySellerTransfer(previous.payoutTransferReference);
       const matches = ["success", "successful"].includes(String(check?.status || "").toLowerCase()) &&
