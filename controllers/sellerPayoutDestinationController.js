@@ -123,6 +123,12 @@ exports.saveMyPayoutDestination = async (req, res) => {
     }
   }
 
+  const sameExistingDetails = existing && existing.method === method && existing.providerCode === providerCode &&
+    decrypt(existing.accountNumberEncrypted) === accountNumber;
+  const savedRecipient = recipient || (sameExistingDetails && existing.paystackRecipientCode
+    ? { recipientCode: existing.paystackRecipientCode, recipientId: existing.paystackRecipientId || "" }
+    : null);
+
   let subaccount = null;
   let subaccountRegistrationStatus = method === "mobile_money" ? "unsupported_mobile_money" : "failed";
   if (method === "bank") {
@@ -164,9 +170,9 @@ exports.saveMyPayoutDestination = async (req, res) => {
     updatedBySellerAt: now,
     // Clear obsolete provider-verification state. Payout details are seller-confirmed,
     // not verified through Paystack or manually approved by an admin.
-    recipientRegistrationStatus: recipient ? "created" : "not_started",
-    paystackRecipientCode: recipient?.recipientCode || "",
-    paystackRecipientId: recipient?.recipientId || "",
+    recipientRegistrationStatus: savedRecipient ? "created" : "not_started",
+    paystackRecipientCode: savedRecipient?.recipientCode || "",
+    paystackRecipientId: savedRecipient?.recipientId || "",
     paystackSubaccountCode: subaccount?.subaccountCode || "",
     paystackSubaccountId: subaccount?.subaccountId || "",
     subaccountRegistrationStatus,
