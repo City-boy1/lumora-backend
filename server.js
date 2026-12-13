@@ -103,6 +103,31 @@ app.use("/api", (req, res, next) => {
 app.post("/api/payments/paystack/webhook", express.raw({ type: "application/json", limit: "100kb" }), paystackWebhook);
 
 app.use(express.json({ limit: "100kb" })); // explicit cap on JSON bodies
+
+// Temporary read-only test-mode verification of an existing test transaction and refund.
+app.get("/api/internal/paystack-readonly-probe", async (req, res) => {
+  const crypto = require("crypto");
+  const expected = String(process.env.PAYSTACK_DIAGNOSTIC_TOKEN || "");
+  const supplied = String(req.get("x-lumora-probe-token") || "");
+  const secret = String(process.env.PAYSTACK_SECRET_KEY || "");
+  if (!secret.startsWith("sk_test_") || expected.length < 32 || supplied.length !== expected.length ||
+      !crypto.timingSafeEqual(Buffer.from(supplied), Buffer.from(expected))) return res.sendStatus(404);
+  try {
+    const paymentService = require("./services/paymentService");
+    const [payment, refund] = await Promise.all([
+      paymentService.verifyPayment("LUM-6b1e4d5697a3c1d28ab92490-5804614cc983"),
+      paymentService.fetchRefundById("19607472"),
+    ]);
+    res.json({
+      mode: "test",
+      payment: { status: payment?.status, domain: payment?.domain, amount: payment?.amount, currency: payment?.currency, reference: payment?.reference },
+      refund: { id: refund?.id, status: refund?.status, amount: refund?.amount, reference: refund?.reference },
+    });
+  } catch (error) {
+    console.error("Temporary Paystack read-only probe failed:", error.message);
+    res.status(502).json({ message: "Paystack test-mode verification failed. Check backend logs." });
+  }
+});
 const transferApprovalToken = String(process.env.PAYSTACK_TRANSFER_APPROVAL_TOKEN || "").trim();
 if (transferApprovalToken.length >= 32 && /^[A-Za-z0-9_-]+$/.test(transferApprovalToken)) {
   app.post(`/api/payments/paystack/transfer-approval/${encodeURIComponent(transferApprovalToken)}`, transferApproval);
