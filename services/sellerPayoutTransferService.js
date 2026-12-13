@@ -28,7 +28,7 @@ async function transferMatchesExpectedSeller(sub, transfer) {
   const [order, destination, dispute] = await Promise.all([
     ShopOrder.findById(sub.order).select("payment.status").lean(),
     SellerPayoutDestination.findOne({ seller: sub.seller }).select("+paystackRecipientCode +paystackRecipientId").lean(),
-    Dispute.exists({ subOrder: sub._id, status: "open" }),
+    Dispute.exists({ subOrder: sub._id, status: { $in: ["open", "resolving_refund"] } }),
   ]);
   if (!order || order.payment?.status !== "paid" || dispute || !destination || destination.status !== "confirmed" || !destination.sellerConfirmedAt) return false;
   let expectedRecipient = String(destination.paystackRecipientId || "");
@@ -48,7 +48,7 @@ async function eligibleSnapshot(subOrderId) {
   const [order, destination, dispute] = await Promise.all([
     ShopOrder.findById(sub.order).select("payment.status refunds").lean(),
     SellerPayoutDestination.findOne({ seller: sub.seller }).select("+paystackRecipientCode").lean(),
-    Dispute.exists({ subOrder: sub._id, status: "open" }),
+    Dispute.exists({ subOrder: sub._id, status: { $in: ["open", "resolving_refund"] } }),
   ]);
   if (!order || order.payment?.status !== "paid" ||
       dispute || !destination || destination.status !== "confirmed" ||
