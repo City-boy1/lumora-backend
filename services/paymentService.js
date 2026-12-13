@@ -100,7 +100,7 @@ async function fetchRefundByReference(reference) {
   const data = await requestPaystack(`/refund?reference=${encodeURIComponent(reference)}&perPage=10`);
   if (!Array.isArray(data)) return null;
   // The API applies the exact reference query filter, although the returned object may omit that field.
-  return data.find((refund) => refund.reference === reference) || (data.length === 1 ? data[0] : null);
+  return data.find((refund) => refund.reference === reference) || null;
 }
 
 async function fetchRefundById(refundId) {
