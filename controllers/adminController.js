@@ -242,9 +242,9 @@ const updateCategory = async (req, res) => {
     if (!slug) return res.status(400).json({ message: "Category name must contain letters or numbers" });
     const parent = req.body?.parent === undefined ? before.parent : await resolveParent(req.body.parent, req.params.id);
     const variantAttributes = req.body?.variantAttributes === undefined ? before.variantAttributes : parseVariantAttributes(req.body.variantAttributes);
-    if (!parent && await Category.exists({ parent: req.params.id })) {
-      // A category with children cannot be moved into the child level.
-      if (req.body?.parent) throw Object.assign(new Error("Move or remove this category's children first"), { statusCode: 400 });
+    const hasChildren = await Category.exists({ parent: req.params.id });
+    if (hasChildren && parent) {
+      throw Object.assign(new Error("A department with subcategories must remain at the top level"), { statusCode: 400 });
     }
     const imageUrl = await resolveCategoryImage(req, before.imageUrl || "");
     const category = await Category.findByIdAndUpdate(req.params.id, { name, slug, parent, variantAttributes, imageUrl }, { returnDocument: "after", runValidators: true });
