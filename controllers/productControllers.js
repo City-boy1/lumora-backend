@@ -189,38 +189,35 @@ const getProducts = async (req, res) => {
     if (search && String(search).trim()) {
       const normalized = String(search).trim().slice(0, 100).toLowerCase().replace(/[^a-z0-9\s-]/g, " ").replace(/\s+/g, " ").trim();
       const aliasGroups = [
-        ["fashion", "clothing", "apparel", "dress", "dresses", "shoes", "footwear", "bags", "accessories", "jewellery"],
-        ["phone", "phones", "mobile", "mobiles", "smartphone", "smartphones", "iphone", "android", "electronics"],
-        ["laptop", "laptops", "computer", "computers", "pc", "notebook"],
-        ["home", "furniture", "decor", "kitchen", "bedding"],
-        ["beauty", "skincare", "makeup", "cosmetics", "haircare", "fragrance"],
-        ["sport", "sports", "fitness", "gym", "outdoor"],
-        ["baby", "kids", "children", "toys", "toys-games"],
-        ["food", "groceries", "grocery", "drinks", "produce"],
-        ["car", "cars", "automotive", "vehicle", "motorbike"],
-        ["book", "books", "stationery", "school", "art"],
+        { slug: "fashion", words: ["fashion", "clothing", "apparel", "dress", "dresses", "shoes", "footwear", "bags", "accessories", "jewellery"] },
+        { slug: "phones-electronics", words: ["phone", "phones", "mobile", "mobiles", "smartphone", "smartphones", "iphone", "android", "electronics"] },
+        { slug: "computers-office", words: ["laptop", "laptops", "computer", "computers", "pc", "notebook"] },
+        { slug: "home-living", words: ["home", "furniture", "decor", "kitchen", "bedding"] },
+        { slug: "beauty-personal-care", words: ["beauty", "skincare", "makeup", "cosmetics", "haircare", "fragrance"] },
+        { slug: "sports-outdoors", words: ["sport", "sports", "fitness", "gym", "outdoor"] },
+        { slug: "baby-kids-toys", words: ["baby", "kids", "children", "toys", "toys-games"] },
+        { slug: "food-groceries", words: ["food", "groceries", "grocery", "drinks", "produce"] },
+        { slug: "automotive", words: ["car", "cars", "automotive", "vehicle", "motorbike"] },
+        { slug: "books-stationery", words: ["book", "books", "stationery", "school", "art"] },
       ];
       const terms = normalized.split(" ").filter(Boolean);
-      const expanded = new Set(terms);
-      for (const group of aliasGroups) {
-        if (terms.length === 1 && group.some((word) => terms.includes(word) || terms.some((term) => word.startsWith(term) && term.length >= 4))) {
-          group.forEach((word) => expanded.add(word));
-        }
+      const matchedAlias = terms.length === 1
+        ? aliasGroups.find((group) => group.words.some((word) => word === terms[0] || (terms[0].length >= 4 && word.startsWith(terms[0]))))
+        : null;
+      const allCategories = await Category.find({ isActive: true }).select("_id parent name slug").lean();
+      let matchingCategories;
+      if (matchedAlias) {
+        const root = allCategories.find((item) => !item.parent && item.slug === matchedAlias.slug);
+        matchingCategories = root
+          ? [root, ...allCategories.filter((item) => String(item.parent) === String(root._id))]
+          : [];
+      } else {
+        matchingCategories = allCategories.filter((item) => {
+          const haystack = (String(item.name || "") + " " + String(item.slug || "")).toLowerCase().replace(/[^a-z0-9]+/g, " ");
+          return terms.every((term) => haystack.includes(term));
+        });
       }
-      const categoryTerms = [...expanded].filter((term) => term.length >= 3).slice(0, 24);
-      const categoryRegex = categoryTerms.map(escapeRegex).join("|");
-      const matchingCategories = categoryRegex
-        ? await Category.find({ isActive: true, $or: [
-            { name: { $regex: categoryRegex, $options: "i" } },
-            { slug: { $regex: categoryRegex, $options: "i" } },
-          ] }).select("_id parent").limit(40).lean()
-        : [];
       const matchingIds = matchingCategories.map((item) => item._id);
-      const parentIds = matchingCategories.filter((item) => !item.parent).map((item) => item._id);
-      if (parentIds.length) {
-        const children = await Category.find({ parent: { $in: parentIds }, isActive: true }).distinct("_id");
-        matchingIds.push(...children);
-      }
       const searchClauses = [{ $text: { $search: normalized } }];
       if (matchingIds.length) searchClauses.push({ category: { $in: matchingIds } });
       match.$or = searchClauses;
