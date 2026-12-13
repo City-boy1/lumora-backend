@@ -18,7 +18,7 @@ const disputeSchema = new Schema(
     images: [String],
     status: {
       type: String,
-      enum: ["open", "resolved_refund", "resolved_no_action", "closed"],
+      enum: ["open", "resolving_refund", "resolved_refund", "resolved_no_action", "closed"],
       default: "open",
     },
     adminNote: { type: String, trim: true, maxlength: 500, default: "" },
@@ -41,7 +41,7 @@ const disputeSchema = new Schema(
 );
 
 // One OPEN dispute per sub-order, enforced by the database
-disputeSchema.index({ subOrder: 1 }, { unique: true, partialFilterExpression: { status: "open" } });
+disputeSchema.index({ subOrder: 1 }, { unique: true, partialFilterExpression: { status: { $in: ["open", "resolving_refund"] } } });
 disputeSchema.index({ status: 1, createdAt: -1 });
 disputeSchema.index({ seller: 1, status: 1 });
 
