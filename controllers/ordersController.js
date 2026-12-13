@@ -103,6 +103,7 @@ const shapeSub = (s) => ({
     role: s.cancelledByRole || "unknown",
   } : null,
   cancelledAt: [...(s.timeline || [])].reverse().find((t) => t.status === "cancelled")?.at || null,
+  cancellationReason: [...(s.timeline || [])].reverse().find((t) => t.status === "cancelled")?.note || "",
   subtotal: s.subtotal,
   items: (s.items || []).map((i) => ({
     product: i.product, title: i.title, image: i.image, color: i.color, size: i.size,
