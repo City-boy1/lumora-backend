@@ -69,7 +69,7 @@ const subOrderSchema = new Schema(
     disputeLock: { type: Boolean, default: false, index: true },
     payoutStatus: {
       type: String,
-      enum: ["not_ready", "eligible", "queued", "paid", "held", "test_completed"],
+      enum: ["not_ready", "eligible", "queued", "paid", "held", "cancelled", "test_completed"],
       default: "not_ready",
     },
     payoutTransferReference: { type: String, default: "" },
