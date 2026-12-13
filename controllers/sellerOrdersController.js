@@ -94,6 +94,14 @@ const row = (s, order, buyer, dispute) => ({
     refundedAmount: Number(order?.payment?.refundedAmount || 0),
   },
   status: s.status,
+  cancelledByRole: s.cancelledByRole || null,
+  cancelledBy: s.cancelledBy ? {
+    id: String(s.cancelledBy._id || s.cancelledBy),
+    name: s.cancelledBy.name || "",
+    email: s.cancelledBy.email || "",
+    role: s.cancelledByRole || "unknown",
+  } : null,
+  cancelledAt: [...(s.timeline || [])].reverse().find((t) => t.status === "cancelled")?.at || null,
   timeline: (s.timeline || []).map((t) => ({ status: t.status, at: t.at, note: t.note })),
   cancelRequest: shapeCancelRequest(s.cancelRequest),
   dispute: shapeDispute(dispute),
@@ -106,13 +114,16 @@ async function respond(sub) {
     ShopOrder.findById(sub.order).lean(),
     User.findById(sub.buyer).select("name").lean(),
     disputesFor([sub._id]),
+    sub.cancelledBy ? User.findById(sub.cancelledBy).select("name email").lean() : null,
   ]);
+  if (canceller) sub.cancelledBy = canceller;
   return { order, buyer, dispute: disputes.get(String(sub._id)) };
 }
 
 /* ---------- GET /api/seller/orders ---------- */
 exports.listSellerOrders = asyncHandler(async (req, res) => {
   const subs = await SubOrder.find({ seller: req.user.id })
+    .populate("cancelledBy", "name email")
     .sort({ createdAt: -1 })
     .limit(100)
     .lean();
