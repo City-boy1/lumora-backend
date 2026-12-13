@@ -41,9 +41,9 @@ function cloudinaryPublicId(url) {
   if (typeof url !== "string") return null;
   try {
     const parsed = new URL(url);
-    const match = parsed.pathname.match(/^\/[^/]+\/image\/upload\/(?:v[0-9]+\/)?(.+)\.(?:png|jpe?g|webp)$/i);
-    return match ? decodeURIComponent(match[1]) : null;
-  } catch {
+    const match = parsed.pathname.match(/^\/([^/]+)\/image\/upload\/(?:v[0-9]+\/)?(.+)\.(?:png|jpe?g|webp)$/i);
+    if (!match || match[1] !== process.env.CLOUDINARY_CLOUD_NAME) return null;
+    return decodeURIComponent(match[2]);
     return null;
   }
 }
@@ -130,7 +130,7 @@ async function deleteFile(urlPath) {
   try {
     if (typeof urlPath !== "string") return;
 
-    if (/^\/uploads\/[a-z]+\/[a-f0-9]{16,64}\.(png|jpg|webp)$/.test(urlPath)) {
+    if (/^\/uploads\/[a-z]+\/(?:[a-f0-9]{16,64}|[0-9]{13}-[0-9]{1,10})\.(png|jpg|webp)$/.test(urlPath)) {
       const rel = urlPath.slice(1);
       if (driver === "r2") {
         const { DeleteObjectCommand } = require("@aws-sdk/client-s3");
