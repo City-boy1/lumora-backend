@@ -191,6 +191,7 @@ exports.listPaymentOversight = asyncHandler(async (req, res) => {
           processingFeeAmount: Number(refund.processingFeeAmount || 0),
           provider: refund.provider || "paystack",
           manualReference: refund.manualReference || "",
+          replacesReference: refund.replacesReference || "",
           sellerAllocations: (refund.sellerAllocations || []).map((allocation) => ({
             subOrder: allocation.subOrder,
             seller: allocation.seller,
@@ -1090,6 +1091,7 @@ exports.recordManualRefundPaid = asyncHandler(async (req, res) => {
   if (!order || !["paid", "partially_refunded"].includes(order.payment?.status)) throw new HttpError(409, "This order is not eligible for a manual refund.");
   const failedRefund = (order.refunds || []).find((item) => item.reference === paystackRefundReference && item.status === "failed" && (item.provider || "paystack") === "paystack");
   if (!failedRefund) throw new HttpError(409, "Only a confirmed failed Paystack refund can be replaced manually.");
+  if ((order.refunds || []).some((item) => item.replacesReference === paystackRefundReference)) throw new HttpError(409, "This failed Paystack refund already has a manual replacement recorded.");
   if ((order.refunds || []).some((item) => ["pending", "processing", "needs_attention", "pending_review"].includes(item.status))) {
     throw new HttpError(409, "Another refund is still active for this order. Reconcile it before recording a manual refund.");
   }
@@ -1105,6 +1107,7 @@ exports.recordManualRefundPaid = asyncHandler(async (req, res) => {
     reference: manualRefundReference,
     provider: "manual",
     manualReference,
+    replacesReference: paystackRefundReference,
     manualRecordedBy: req.user.id,
     manualRecordedAt: now,
     amount: Number(failedRefund.amount),
@@ -1141,7 +1144,7 @@ exports.recordManualRefundPaid = asyncHandler(async (req, res) => {
       { $set: { "resolution.refundReference": manualRefundReference } }
     );
   }
-  const applied = await exports.applyRefundEvent(manualRefundReference, "processed", { provider: "manual", manualReference });
+  await exports.applyRefundEvent(manualRefundReference, "processed", { provider: "manual", manualReference });
   await logAudit(req, {
     action: "manual_refund_recorded",
     targetType: "order",
