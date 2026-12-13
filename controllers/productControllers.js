@@ -6,6 +6,7 @@ const UserSettings = require("../models/settings")
 const { notifyProductSubmitted } = require("../utils/productNotify");
 const { saveFile, deleteFile } = require("../services/storage");
 const Store = require("../models/store");
+const SubOrder = require("../models/subOrder");
 const { attachStores } = require("../utils/storeInfo");
 
 // Sellers whose products buyers must NOT see: either the seller turned their store off
@@ -185,9 +186,44 @@ const getProducts = async (req, res) => {
     };
  
     if (search && String(search).trim()) {
-      match.title = { $regex: escapeRegex(String(search).trim().slice(0, 100)), $options: "i" };
+      const normalized = String(search).trim().slice(0, 100).toLowerCase().replace(/[^a-z0-9\s-]/g, " ").replace(/\s+/g, " ").trim();
+      const aliasGroups = [
+        ["fashion", "clothing", "apparel", "dress", "dresses", "shoes", "footwear", "bags", "accessories", "jewellery"],
+        ["phone", "phones", "mobile", "mobiles", "smartphone", "smartphones", "iphone", "android", "electronics"],
+        ["laptop", "laptops", "computer", "computers", "pc", "notebook"],
+        ["home", "furniture", "decor", "kitchen", "bedding"],
+        ["beauty", "skincare", "makeup", "cosmetics", "haircare", "fragrance"],
+        ["sport", "sports", "fitness", "gym", "outdoor"],
+        ["baby", "kids", "children", "toys", "toys-games"],
+        ["food", "groceries", "grocery", "drinks", "produce"],
+        ["car", "cars", "automotive", "vehicle", "motorbike"],
+        ["book", "books", "stationery", "school", "art"],
+      ];
+      const terms = normalized.split(" ").filter(Boolean);
+      const expanded = new Set(terms);
+      for (const group of aliasGroups) {
+        if (group.some((word) => terms.includes(word) || terms.some((term) => word.startsWith(term) && term.length >= 4))) {
+          group.forEach((word) => expanded.add(word));
+        }
+      }
+      const categoryTerms = [...expanded].filter((term) => term.length >= 3).slice(0, 24);
+      const categoryRegex = categoryTerms.map(escapeRegex).join("|");
+      const matchingCategories = categoryRegex
+        ? await Category.find({ isActive: true, $or: [
+            { name: { $regex: categoryRegex, $options: "i" } },
+            { slug: { $regex: categoryRegex, $options: "i" } },
+          ] }).select("_id parent").limit(40).lean()
+        : [];
+      const matchingIds = matchingCategories.map((item) => item._id);
+      const parentIds = matchingCategories.filter((item) => !item.parent).map((item) => item._id);
+      if (parentIds.length) {
+        const children = await Category.find({ parent: { $in: parentIds }, isActive: true }).distinct("_id");
+        matchingIds.push(...children);
+      }
+      const searchClauses = [{ $text: { $search: normalized } }];
+      if (matchingIds.length) searchClauses.push({ category: { $in: matchingIds } });
+      match.$or = searchClauses;
     }
- 
     if (category) {
       const categoryQuery = isValidObjectId(category)
         ? { _id: new mongoose.Types.ObjectId(category), isActive: true }
@@ -209,13 +245,24 @@ const getProducts = async (req, res) => {
         const value = rawValue.trim().slice(0, 80);
         if (!value) continue;
         if (Array.isArray(definition.options) && definition.options.length && !definition.options.includes(value)) return send([]);
-        attributeConditions[`attributes.${key}`] = value;
+        attributeConditions[key] = value;
       }
-      if (Object.keys(attributeConditions).length) {
-        match.variants = { $elemMatch: { attributes: Object.fromEntries(Object.entries(attributeConditions).map(([key, value]) => [key.replace("attributes.", ""), value])) } };
-      }
+      const variantConditions = {};
+      const color = typeof req.query.color === "string" ? req.query.color.trim().slice(0, 40) : "";
+      const size = typeof req.query.size === "string" ? req.query.size.trim().slice(0, 40) : "";
+      if (color) variantConditions.color = color;
+      if (size) variantConditions.size = size;
+      if (Object.keys(attributeConditions).length) variantConditions.attributes = attributeConditions;
+      if (Object.keys(variantConditions).length) match.variants = { $elemMatch: variantConditions };
     }
  
+    if (!category && (typeof req.query.color === "string" || typeof req.query.size === "string")) {
+      const variantConditions = {};
+      if (typeof req.query.color === "string" && req.query.color.trim()) variantConditions.color = req.query.color.trim().slice(0, 40);
+      if (typeof req.query.size === "string" && req.query.size.trim()) variantConditions.size = req.query.size.trim().slice(0, 40);
+      if (Object.keys(variantConditions).length) match.variants = { $elemMatch: variantConditions };
+    }
+
     const ratingMin = toNumber(minRating);
     if (ratingMin && ratingMin > 0) {
       match.ratingAverage = { $gte: Math.min(ratingMin, 5) };
@@ -237,7 +284,12 @@ const getProducts = async (req, res) => {
  
     // Own keys only: ?sort=constructor or ?sort=__proto__ must not reach the database.
     const sortKey = typeof sort === "string" && Object.prototype.hasOwnProperty.call(SORT_OPTIONS, sort) ? sort : "newest";
-    pipeline.push({ $sort: SORT_OPTIONS[sortKey] });
+    if (search && sortKey === "newest") {
+      pipeline.push({ $addFields: { _searchScore: { $meta: "textScore" } } });
+      pipeline.push({ $sort: { _searchScore: -1, ...SORT_OPTIONS[sortKey] } });
+    } else {
+      pipeline.push({ $sort: SORT_OPTIONS[sortKey] });
+    }
  
     const populateCategory = (items) =>
       Product.populate(items, { path: "category", select: "name slug" });
@@ -267,6 +319,40 @@ const getProducts = async (req, res) => {
     return send(await attachStores(items), total);
   } catch (err) {
     console.error("getProducts:", err);
+    return res.status(500).json({ message: "Server Error" });
+  }
+};
+
+
+/* GET /api/products/best-selling - based only on delivered orders */
+const getBestSellingProducts = async (req, res) => {
+  try {
+    const [hiddenSellerIds, sold] = await Promise.all([
+      getHiddenSellerIds(),
+      SubOrder.aggregate([
+        { $match: { status: "delivered" } },
+        { $unwind: "$items" },
+        { $match: { "items.product": { $ne: null }, "items.quantity": { $gt: 0 } } },
+        { $group: { _id: "$items.product", unitsSold: { $sum: "$items.quantity" } } },
+        { $sort: { unitsSold: -1, _id: 1 } },
+        { $limit: 24 },
+      ]),
+    ]);
+    const ids = sold.map((item) => item._id);
+    if (!ids.length) {
+      res.set("Cache-Control", "public, max-age=30, s-maxage=120, stale-while-revalidate=300");
+      return res.status(200).json({ products: [] });
+    }
+    const found = await Product.find({
+      _id: { $in: ids }, reviewStatus: "approved", totalStock: { $gt: 0 },
+      createdBy: { $nin: hiddenSellerIds },
+    }).populate("category", "name slug").lean();
+    const byId = new Map(found.map((item) => [String(item._id), item]));
+    const ordered = sold.map((item) => byId.get(String(item._id))).filter(Boolean).slice(0, 8);
+    res.set("Cache-Control", "public, max-age=30, s-maxage=120, stale-while-revalidate=300");
+    return res.status(200).json({ products: await attachStores(ordered) });
+  } catch (err) {
+    console.error("getBestSellingProducts:", err);
     return res.status(500).json({ message: "Server Error" });
   }
 };
@@ -517,6 +603,7 @@ const deleteProduct = async (req, res) => {
 
 module.exports = {
   getProducts,
+  getBestSellingProducts,
   getProduct,
   getMyProducts,
   createProduct,
