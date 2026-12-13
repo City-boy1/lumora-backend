@@ -7,6 +7,7 @@ const Notification = require("../models/notification");
 const { logAudit } = require("../utils/audit");
 const { HttpError, asyncHandler } = require("../utils/validate");
 const { refundSellerAllocation } = require("../services/sellerOrderRefundService");
+const { calculateDisputeRefund } = require("../services/disputeSplit");
 
 const STATUSES = ["open", "resolving_refund", "resolved_refund", "resolved_no_action", "closed"];
 const RESOLUTIONS = ["resolved_refund", "resolved_no_action", "closed"];
@@ -123,6 +124,7 @@ exports.resolveDispute = asyncHandler(async (req, res) => {
 
   let refundAmount = 0;
   let remainingRefundable = 0;
+  let splitDecision = null;
   if (status === "resolved_refund") {
     if (order.payment?.status !== "paid" || sub.status !== "delivered") throw new HttpError(409, "A dispute refund requires a paid and delivered seller order.");
     if (["resolving_refund", "resolved_refund"].includes(current.status) && Number(current.resolution?.refundAmount) > 0) {
@@ -131,12 +133,21 @@ exports.resolveDispute = asyncHandler(async (req, res) => {
       refundAmount = Number(current.resolution.refundAmount);
       remainingRefundable = current.resolution.outcome === "refund_full" ? refundAmount : refundAmount + 0.01;
     } else {
-      refundAmount = Number(req.body?.refundAmount);
       const reserved = (order.refunds || []).filter((refund) => ["pending", "processing", "needs_attention", "pending_review"].includes(refund.status))
         .reduce((sum, refund) => sum + (refund.sellerAllocations || []).filter((allocation) => String(allocation.subOrder) === String(sub._id)).reduce((inner, allocation) => inner + Number(allocation.amount || 0), 0), 0);
       const remaining = Math.max(0, Number(sub.subtotal || 0) - Number(sub.refundedSubtotal || 0) - reserved);
       remainingRefundable = remaining;
-      if (!Number.isFinite(refundAmount) || refundAmount <= 0 || !Number.isInteger(refundAmount * 100) || refundAmount > remaining) throw new HttpError(400, "Enter a refund amount with up to two decimal places within this seller order remaining balance.");
+      try {
+        splitDecision = calculateDisputeRefund({
+          remainingAmount: remaining,
+          splitMode: req.body?.splitMode || "amount",
+          buyerSharePercent: req.body?.buyerSharePercent,
+          refundAmount: req.body?.refundAmount,
+        });
+        refundAmount = splitDecision.refundAmount;
+      } catch (error) {
+        throw new HttpError(400, error.message);
+      }
     }
   }
 
@@ -151,7 +162,11 @@ exports.resolveDispute = asyncHandler(async (req, res) => {
         adminNote: note.trim(),
         ...(current.status === "open" ? { resolution: {
           outcome: refundAmount >= remainingRefundable ? "refund_full" : "refund_partial",
-          refundAmount, returnRequired, returnDirection: returnRequired ? returnDirection : "none",
+          refundAmount,
+          splitMode: splitDecision?.splitMode || "amount",
+          buyerSharePercent: splitDecision?.buyerSharePercent ?? null,
+          sellerGrossRemainder: splitDecision?.sellerGrossRemainder ?? Math.max(0, remainingRefundable - refundAmount),
+          returnRequired, returnDirection: returnRequired ? returnDirection : "none",
           returnNote, decidedAt: new Date(),
         } } : {}),
       } },
