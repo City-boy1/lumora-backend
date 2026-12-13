@@ -245,4 +245,4 @@ function verifyWebhookSignature(rawBody, headers = {}) {
   return received.length === expected.length && crypto.timingSafeEqual(expected, received);
 }
 
-module.exports = { createReference, startPayment, verifyPayment, createRefund, retryRefund, listRefundBanks, resolveBankAccount, fetchRefundByReference, fetchRefundById, verifyWebhookSignature, listPayoutProviders, createTransferRecipient, fetchTransferRecipient, listTransferRecipients, fetchTransferRecipient, initiateSellerTransfer, finalizeSellerTransfer, verifySellerTransfer };
+module.exports = { createReference, startPayment, verifyPayment, createRefund, retryRefund, listRefundBanks, resolveBankAccount, fetchRefundByReference, fetchRefundById, verifyWebhookSignature, listPayoutProviders, createTransferRecipient, fetchTransferRecipient, listTransferRecipients, initiateSellerTransfer, finalizeSellerTransfer, verifySellerTransfer };
