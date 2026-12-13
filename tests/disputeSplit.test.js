@@ -15,3 +15,13 @@ test("rejects invalid ratios and over-refunds", () => {
   assert.throws(() => calculateDisputeRefund({ remainingAmount: 100, splitMode: "ratio", buyerSharePercent: 100 }));
   assert.throws(() => calculateDisputeRefund({ remainingAmount: 100, splitMode: "amount", refundAmount: 100.01 }));
 });
+
+
+test("calculates the 15 percent platform commission from the seller's dispute share", () => {
+  const result = calculateDisputeRefund({ remainingAmount: 100, splitMode: "amount", refundAmount: 60, commissionBps: 1500 });
+  assert.equal(result.buyerShareAmount, 60);
+  assert.equal(result.sellerShareAmount, 40);
+  assert.equal(result.platformCommission, 6);
+  assert.equal(result.sellerNetPayout, 34);
+  assert.equal(result.buyerShareAmount + result.platformCommission + result.sellerNetPayout, 100);
+});
