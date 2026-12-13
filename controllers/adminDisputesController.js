@@ -241,7 +241,7 @@ exports.resolveDispute = asyncHandler(async (req, res) => {
     const failedRefundForSeller = ["processing", "needs_attention", "failed"].includes(sub.refundStatus);
     if (!hasOtherOpenDispute && order.payment?.status === "paid" && sub.status === "delivered") {
       await SubOrder.updateOne(
-        { _id: sub._id, status: "delivered", disputeLock: true },
+        { _id: sub._id, status: "delivered", payoutStatus: "held" },
         { $set: {
           disputeLock: false,
           payoutStatus: activeRefundForSeller || failedRefundForSeller ? "held" : sub.receivedAt ? "eligible" : "not_ready",
