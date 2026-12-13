@@ -65,6 +65,7 @@ const reply = (res, lines) => {
 };
 
 const variantOf = (product, line) => (product.variants || []).find((v) => line.variantId ? String(v._id) === String(line.variantId) : (v.color || "") === line.color && (v.size || "") === line.size);
+const plainAttributes = (value) => value instanceof Map ? Object.fromEntries(value) : value && typeof value === "object" && !Array.isArray(value) ? { ...value } : {};
 
 /* ------------------------------------------------------------ saved cart */
 
@@ -155,7 +156,7 @@ exports.resolveCart = asyncHandler(async (req, res) => {
 
     if (p.category) categoryIds.add(String(p.category));
     const variant = variantOf(p, line);
-    const out = { ...base, title: p.title, image: variant?.imageUrl || p.imgUrl || "", quantity: line.quantity, unitPrice: variant ? Number(variant.price) || 0 : 0, stock: variant ? Number(variant.stock) || 0 : 0, attributes: variant?.attributes ? Object.fromEntries(variant.attributes) : {} };
+    const out = { ...base, title: p.title, image: variant?.imageUrl || p.imgUrl || "", quantity: line.quantity, unitPrice: variant ? Number(variant.price) || 0 : 0, stock: variant ? Number(variant.stock) || 0 : 0, attributes: plainAttributes(variant?.attributes) };
     if (line.priceAtSelection != null) out.priceAtSelection = line.priceAtSelection;
 
     if (!variant) {
@@ -230,7 +231,7 @@ exports.resolveCart = asyncHandler(async (req, res) => {
       _id: p._id,
       title: p.title,
       imgUrl: p.imgUrl,
-      variants: (p.variants || []).map((v) => ({ _id: v._id, color: v.color, size: v.size, attributes: v.attributes ? Object.fromEntries(v.attributes) : {}, stock: v.stock, price: v.price })),
+      variants: (p.variants || []).map((v) => ({ _id: v._id, color: v.color, size: v.size, attributes: plainAttributes(v.attributes), stock: v.stock, price: v.price })),
       ratingAverage: p.ratingAverage || 0,
       ratingCount: p.ratingCount || 0,
       category: p.category || null,
