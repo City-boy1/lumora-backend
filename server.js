@@ -96,7 +96,7 @@ app.post("/api/payments/paystack/webhook", express.raw({ type: "application/json
 
 app.use(express.json({ limit: "100kb" })); // explicit cap on JSON bodies
 const transferApprovalToken = String(process.env.PAYSTACK_TRANSFER_APPROVAL_TOKEN || "").trim();
-if (transferApprovalToken) {
+if (transferApprovalToken.length >= 32 && /^[A-Za-z0-9_-]+$/.test(transferApprovalToken)) {
   app.post(`/api/payments/paystack/transfer-approval/${encodeURIComponent(transferApprovalToken)}`, transferApproval);
 }
 app.use(cookieParser());
