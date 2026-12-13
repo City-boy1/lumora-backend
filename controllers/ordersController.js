@@ -581,7 +581,7 @@ exports.confirmReceived = asyncHandler(async (req, res) => {
   if (!inWindow(sub)) {
     throw new HttpError(409, `The ${CONFIRM_WINDOW_DAYS}-day window to confirm this order has passed.`);
   }
-  if (await Dispute.exists({ subOrder: sub._id, status: "open" })) {
+  if (await Dispute.exists({ subOrder: sub._id, status: { $in: ["open", "resolving_refund"] } })) {
     throw new HttpError(409, "You already reported a problem with this order.");
   }
 
@@ -626,6 +626,24 @@ exports.reportProblem = asyncHandler(async (req, res) => {
 
   // Every check passed: only now are files written to disk.
   const images = await saveDisputePhotos(req);
+
+  // Atomically reserve this seller allocation for dispute handling before
+  // inserting the dispute. Payout initiation/retry also claims this same
+  // sub-order state, so one of the two operations wins rather than racing.
+  const payoutHold = await SubOrder.findOneAndUpdate(
+    {
+      _id: sub._id,
+      status: "delivered",
+      payoutStatus: { $nin: ["queued", "paid"] },
+      payoutTransferStatus: { $in: ["not_started", "failed"] },
+    },
+    { $set: { payoutStatus: "held" } },
+    { returnDocument: "after" }
+  ).lean();
+  if (!payoutHold) {
+    await deleteDisputePhotos(images);
+    throw new HttpError(409, "A seller payout is already being processed. Contact LUMORA support immediately so the transfer can be checked before this report is submitted.");
+  }
 
   let dispute;
   try {
