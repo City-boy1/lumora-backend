@@ -27,6 +27,7 @@ let providerStatus = "success";
 let initiateCount = 0;
 let lastInitiatedReference = "";
 let transferReference = "";
+let simulateTimeout = false;
 let transferStatus = "success";
 let service;
 
@@ -36,7 +37,7 @@ function query(value) {
 
 function installMocks() {
   const fakeSubOrder = {
-    findById: async () => sub,
+    findById: () => ({ lean: async () => sub }),
     findOneAndUpdate: async (filter, update) => {
       if (filter.payoutStatus !== sub.payoutStatus ||
           filter.payoutTransferStatus !== sub.payoutTransferStatus ||
@@ -56,6 +57,7 @@ function installMocks() {
   const fakePayment = {
     initiateSellerTransfer: async ({ reference }) => {
       initiateCount += 1;
+      if (simulateTimeout) throw new Error("simulated network timeout");
       lastInitiatedReference = reference;
       transferReference = reference;
       return { status: providerStatus, domain: "test", transfer_code: "TRF_TEST", reference, amount: 8500, currency: "GHS", recipient: 12345 };
@@ -103,6 +105,7 @@ test.beforeEach(() => {
   initiateCount = 0;
   lastInitiatedReference = "";
   transferReference = "";
+  simulateTimeout = false;
 });
 
 test("initiates a seller payout once and records test success only after verification", async () => {
@@ -140,11 +143,7 @@ test("an active seller-specific refund blocks payout initiation", async () => {
 });
 
 test("an uncertain provider request stays in needs_review and is not blindly retried", async () => {
-  const id = require.resolve("../services/paymentService", { paths: [__dirname] });
-  require.cache[id].exports.initiateSellerTransfer = async () => {
-    initiateCount += 1;
-    throw new Error("simulated network timeout");
-  };
+  simulateTimeout = true;
   const result = await service.initiateEligibleSellerPayout(sub._id);
   assert.equal(result.needsReview, true);
   assert.equal(sub.payoutTransferStatus, "needs_review");
@@ -152,7 +151,7 @@ test("an uncertain provider request stays in needs_review and is not blindly ret
   const second = await service.initiateEligibleSellerPayout(sub._id);
   assert.equal(second.skipped, true);
   assert.equal(initiateCount, 1);
-  installMocks();
+
 });
 
 test("a confirmed failed transfer retry reuses its original Paystack reference", async () => {
