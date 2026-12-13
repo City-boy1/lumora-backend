@@ -96,26 +96,48 @@ const catalog = [
 async function upsertNode(node, parentId = null, order = 0) {
   const values = {
     name: node.name,
+    slug: node.slug,
     parent: parentId,
     sortOrder: order,
     variantAttributes: node.attrs || [],
     isActive: true,
   };
-  const category = await Category.findOneAndUpdate(
+
+  // Keep the existing Electronics document (and its image/product references)
+  // when migrating it to the broader Phones & Electronics department.
+  let existing = await Category.findOne({ slug: node.slug }).select("_id").lean();
+  if (!existing && node.slug === "phones-electronics") {
+    existing = await Category.findOne({ slug: "electronics" }).select("_id").lean();
+  }
+
+  if (existing) {
+    return Category.findByIdAndUpdate(
+      existing._id,
+      { $set: values },
+      { new: true, runValidators: true }
+    );
+  }
+
+  return Category.findOneAndUpdate(
     { slug: node.slug },
-    { $set: values, $setOnInsert: { slug: node.slug, description: "", imageUrl: "" } },
+    { $set: values, $setOnInsert: { description: "", imageUrl: "" } },
     { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true }
   );
-  for (let i = 0; i < (node.children || []).length; i += 1) {
-    await upsertNode(node.children[i], category._id, i + 1);
+}
+
+function flattenChildren(nodes, result = []) {
+  for (const node of nodes || []) {
+    result.push(node);
+    flattenChildren(node.children || [], result);
   }
+  return result;
 }
 
 (async () => {
   try {
     await ConnectDB();
     await mongoose.connection.asPromise();
-    for (let i = 0; i < catalog.length; i += 1) await upsertNode(catalog[i], null, i + 1);
+    for (let i = 0; i < catalog.length; i += 1) {\n      const department = await upsertNode(catalog[i], null, i + 1);\n      const children = flattenChildren(catalog[i].children || []);\n      for (let j = 0; j < children.length; j += 1) {\n        await upsertNode(children[j], department._id, j + 1);\n      }\n    }
     console.log("Global Lumora category catalog seeded successfully.");
   } catch (error) {
     console.error("Category seed failed:", error);
