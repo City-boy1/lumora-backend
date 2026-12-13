@@ -119,8 +119,9 @@ exports.listPaymentOversight = asyncHandler(async (req, res) => {
 
   const subOrders = orders.length
     ? await SubOrder.find({ order: { $in: orders.map((order) => order._id) } })
-        .select("order seller store subtotal sellerAmount platformFee refundedSubtotal refundedSellerAmount refundedPlatformFee sellerFeeDeduction refundStatus refundReference refundAmount payoutStatus status receivedAt")
+        .select("order seller store subtotal sellerAmount platformFee refundedSubtotal refundedSellerAmount refundedPlatformFee sellerFeeDeduction refundStatus refundReference refundAmount payoutStatus status receivedAt cancelledBy cancelledByRole")
         .populate("seller", "name email")
+        .populate("cancelledBy", "name email")
         .lean()
     : [];
   const subsByOrder = new Map();
@@ -149,6 +150,9 @@ exports.listPaymentOversight = asyncHandler(async (req, res) => {
       sellerNetAfterRefunds: Math.max(0, Number(sub.sellerAmount || 0) - Number(sub.refundedSellerAmount || 0) - Number(sub.sellerFeeDeduction || 0)),
       payoutStatus: sub.payoutStatus || "not_ready",
       orderStatus: sub.status || "placed",
+      cancelledByRole: sub.cancelledByRole || null,
+      cancelledBy: sub.cancelledBy ? { id: String(sub.cancelledBy._id || sub.cancelledBy), name: sub.cancelledBy.name || "", email: sub.cancelledBy.email || "", role: sub.cancelledByRole || "unknown" } : null,
+      cancelledAt: sub.cancelledAt || null,
       receivedAt: sub.receivedAt || null,
     });
   }
@@ -239,8 +243,9 @@ exports.getPaymentDetail = asyncHandler(async (req, res) => {
     .lean();
   if (!order) throw new HttpError(404, "Transaction not found");
   const subs = await SubOrder.find({ order: order._id })
-    .select("seller store items subtotal platformFee sellerAmount refundedSubtotal refundedSellerAmount refundedPlatformFee status timeline receivedAt deliveredAt payoutStatus payoutTransferReference payoutTransferStatus payoutPaidAt")
+    .select("seller store items subtotal platformFee sellerAmount refundedSubtotal refundedSellerAmount refundedPlatformFee status timeline receivedAt deliveredAt payoutStatus payoutTransferReference payoutTransferStatus payoutPaidAt cancelledBy cancelledByRole")
     .populate("seller", "name email")
+    .populate("cancelledBy", "name email")
     .lean();
   res.json({
     transaction: {
@@ -275,6 +280,9 @@ exports.getPaymentDetail = asyncHandler(async (req, res) => {
         subtotal: Number(sub.subtotal || 0), platformFee: Number(sub.platformFee || 0),
         sellerAmount: Math.max(0, Number(sub.sellerAmount || 0) - Number(sub.refundedSellerAmount || 0)),
         refundedSellerAmount: Number(sub.refundedSellerAmount || 0), orderStatus: sub.status,
+        cancelledByRole: sub.cancelledByRole || null,
+        cancelledBy: sub.cancelledBy ? { id: String(sub.cancelledBy._id || sub.cancelledBy), name: sub.cancelledBy.name || "", email: sub.cancelledBy.email || "", role: sub.cancelledByRole || "unknown" } : null,
+        cancelledAt: [...(sub.timeline || [])].reverse().find((entry) => entry.status === "cancelled")?.at || null,
         timeline: (sub.timeline || []).map((entry) => ({ status: entry.status, at: entry.at, note: entry.note || "" })),
         receivedAt: sub.receivedAt || null, deliveredAt: sub.deliveredAt || null,
         payoutStatus: sub.payoutStatus, payoutTransferReference: sub.payoutTransferReference || "",
