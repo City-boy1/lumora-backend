@@ -12,8 +12,8 @@ const PAGE_SIZE = 25;
 async function refreshRefundBlockedPayouts(orderId) {
   const order = await ShopOrder.findById(orderId).select("payment.status refunds").lean();
   if (!order) return;
-  const subs = await SubOrder.find({ order: orderId, payoutStatus: { $nin: ["queued", "paid"] } })
-    .select("_id status receivedAt sellerAmount refundedSellerAmount refundStatus").lean();
+  const subs = await SubOrder.find({ order: orderId, payoutStatus: { $nin: ["queued", "paid"] }, disputeLock: { $ne: true } })
+    .select("_id status receivedAt sellerAmount refundedSellerAmount refundStatus disputeLock payoutTransferStatus payoutTransferReference").lean();
   if (!subs.length) return;
   const openDisputes = await Dispute.find({ subOrder: { $in: subs.map((sub) => sub._id) }, status: { $in: ["open", "resolving_refund"] } })
     .select("subOrder").lean();
@@ -33,7 +33,7 @@ async function refreshRefundBlockedPayouts(orderId) {
       net > 0 && !hasDispute && !refundBlocked;
     const nextPayoutStatus = eligible ? "eligible" : (hasDispute || refundBlocked ? "held" : "not_ready");
     await SubOrder.updateOne(
-      { _id: sub._id, payoutStatus: { $nin: ["queued", "paid"] } },
+      { _id: sub._id, payoutStatus: { $nin: ["queued", "paid"] }, disputeLock: { $ne: true } },
       { $set: { payoutStatus: nextPayoutStatus } }
     );
   }
@@ -560,7 +560,7 @@ exports.verifyAndRecordSellerPayout = asyncHandler(async (req, res) => {
   const now = new Date();
   const testMode = String(transfer?.domain || "").toLowerCase() === "test";
   const updated = await SubOrder.findOneAndUpdate(
-    { _id: id, payoutStatus: { $nin: ["held", "paid"] }, payoutTransferReference: { $in: ["", null, transferReference] } },
+    { _id: id, payoutStatus: { $nin: ["held", "paid"] }, disputeLock: { $ne: true }, payoutTransferReference: { $in: ["", null, transferReference] } },
     { $set: {
       payoutStatus: testMode ? "test_completed" : "paid",
       payoutTransferReference: transferReference,
