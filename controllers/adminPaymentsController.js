@@ -893,29 +893,48 @@ exports.applyRefundEvent = async (reference, status, providerData = {}) => {
         await finalizeSplitDispute(splitDispute._id);
       }
     }
-    const buyer = await User.findById(updated.buyer).select("_id").lean();
+    const buyer = await User.findById(updated.buyer).select("name email").lean();
     if (buyer) {
+      const buyerMessage = `Your refund of GHS ${refund.amount.toFixed(2)} for order ${updated.orderNumber} has been confirmed as completed by ${refund.provider === "manual" ? "LUMORA after recording the external payment reference" : "Paystack"}.`;
       try {
         await Notification.create({
           recipient: buyer._id, type: "general", title: "Refund processed",
-          message: `A refund of GHS ${refund.amount.toFixed(2)} for order ${updated.orderNumber} has been confirmed by Paystack.`,
+          message: buyerMessage,
           link: `/dashboard/orders?order=${updated._id}`, isRead: false, relatedOrder: updated._id,
         });
       } catch (error) { console.error("refund notification failed:", error.message); }
+      if (buyer.email) {
+        await require("../utils/mailer").sendMail({
+          to: buyer.email,
+          subject: `Your LUMORA refund is complete · order ${updated.orderNumber}`,
+          text: `Hi ${buyer.name || "there"},\n\n${buyerMessage}\n\nRefund reference: ${reference}\n\nIf the credit does not appear after your provider's normal processing time, contact LUMORA support.`,
+          html: `<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;padding:28px;color:#20202a"><div style="font-size:12px;letter-spacing:2px;color:#7567d8;font-weight:700">LUMORA · REFUND UPDATE</div><h2>Your refund is complete</h2><p>Hi ${String(buyer.name || "there").replace(/[&<>"']/g, "")},</p><p>${buyerMessage.replace(/[&<>"']/g, "")}</p><p><strong>Refund reference:</strong> ${reference.replace(/[&<>"']/g, "")}</p><p style="color:#777;font-size:12px">If the credit does not appear after your provider's normal processing time, contact LUMORA support.</p></div>`,
+        });
+      }
     }
     for (const allocation of refund.sellerAllocations || []) {
-      if (!allocation.seller || Number(allocation.sellerAmount || 0) <= 0) continue;
+      if (!allocation.seller) continue;
+      const seller = await User.findById(allocation.seller).select("name email").lean();
+      const sellerMessage = `A confirmed refund for order ${updated.orderNumber} reduced your seller allocation by GHS ${Number(allocation.sellerAmount || 0).toFixed(2)}. Your updated net allocation is shown in your sales details.`;
       try {
         await Notification.create({
           recipient: allocation.seller,
           type: "general",
           title: "Order refund affected your earnings",
-          message: `A confirmed refund for order ${updated.orderNumber} reduced your seller allocation by GHS ${Number(allocation.sellerAmount).toFixed(2)}. Your updated net allocation is shown in your sales details.`,
+          message: sellerMessage,
           link: `/dashboard/sales?sub=${allocation.subOrder}`,
           isRead: false,
           relatedOrder: updated._id,
         });
       } catch (error) { console.error("seller refund notification failed:", error.message); }
+      if (seller?.email) {
+        await require("../utils/mailer").sendMail({
+          to: seller.email,
+          subject: `LUMORA refund update · order ${updated.orderNumber}`,
+          text: `Hi ${seller.name || "Seller"},\n\n${sellerMessage}\n\nLUMORA`,
+          html: `<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;padding:28px;color:#20202a"><h2>Refund completed</h2><p>Hi ${String(seller.name || "Seller").replace(/[&<>"']/g, "")},</p><p>${sellerMessage.replace(/[&<>"']/g, "")}</p></div>`,
+        });
+      }
     }
     return ShopOrder.findById(updated._id);
   }
