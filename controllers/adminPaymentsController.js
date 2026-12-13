@@ -421,6 +421,7 @@ exports.listSellerPayouts = asyncHandler(async (req, res) => {
         refundStatus: order?.payment?.refundStatus || "none",
         hasOpenDispute: disputed.has(String(row._id)),
         transferReference: row.payoutTransferReference || "",
+        transferProviderId: row.payoutTransferProviderId || "",
         transferStatus: row.payoutTransferStatus || "not_started",
         transferAttemptedAt: row.payoutTransferAttemptedAt || null,
         transferFailureReason: row.payoutTransferFailureReason || "",
