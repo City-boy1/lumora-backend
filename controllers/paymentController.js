@@ -34,6 +34,7 @@ async function markPaid(reference, verified) {
           "payment.paidAt": verified.paid_at ? new Date(verified.paid_at) : new Date(),
           "payment.gatewayTransactionId": String(verified.id || ""),
           "payment.channel": verified.channel || "",
+          ...(Number.isSafeInteger(Number(verified.fees)) ? { "payment.gatewayFee": Number(verified.fees) / 100 } : {}),
           "payment.initializationStatus": "initialized",
         },
       },
