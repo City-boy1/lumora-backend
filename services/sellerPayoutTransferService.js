@@ -202,11 +202,19 @@ async function retryFailedSellerPayout(subOrderId) {
       reason: `LUMORA seller settlement retry ${String(snapshot.sub._id)}`,
     });
     const status = String(result?.status || "").toLowerCase();
+    const responseDomain = String(result?.domain || "").toLowerCase();
+    if ((isTestMode() && responseDomain && responseDomain !== "test") || (!isTestMode() && responseDomain === "test")) {
+      throw new Error("Paystack retry response came from an unexpected transfer domain.");
+    }
     let next = ["success", "successful"].includes(status) ? "success"
       : ["failed", "reversed", "abandoned", "rejected", "blocked"].includes(status) ? "failed"
       : status === "otp" ? "awaiting_approval" : "processing";
     if (next === "success") {
       const check = await verifySellerTransfer(previous.payoutTransferReference);
+      const verifiedDomain = String(check?.domain || "").toLowerCase();
+      if ((isTestMode() && verifiedDomain && verifiedDomain !== "test") || (!isTestMode() && verifiedDomain === "test")) {
+        throw new Error("Paystack retry verification returned an unexpected transfer domain.");
+      }
       const matches = ["success", "successful"].includes(String(check?.status || "").toLowerCase()) &&
         await transferMatchesExpectedSeller({ ...snapshot.sub, payoutTransferReference: previous.payoutTransferReference }, check);
       next = matches ? (isTestMode() ? "test_success" : "success") : "needs_review";
