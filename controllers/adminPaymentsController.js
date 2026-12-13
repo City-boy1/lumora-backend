@@ -22,7 +22,7 @@ async function refreshRefundBlockedPayouts(orderId) {
   // A refund on another seller sub-order must not block this seller's payout.
   const canRelease = order.payment?.status === "paid";
   for (const sub of subs) {
-    const net = Math.max(0, Number(sub.sellerAmount || 0) - Number(sub.refundedSellerAmount || 0));
+    const net = Math.max(0, Number(sub.sellerAmount || 0) - Number(sub.refundedSellerAmount || 0) - Number(sub.sellerFeeDeduction || 0));
     const activeRefund = (order.refunds || []).some((refund) =>
       ["pending", "processing", "needs_attention", "pending_review"].includes(refund.status) &&
       (refund.sellerAllocations || []).some((allocation) => String(allocation.subOrder) === String(sub._id))
@@ -30,9 +30,14 @@ async function refreshRefundBlockedPayouts(orderId) {
     const hasDispute = disputed.has(String(sub._id));
     const failedOrUncertainSellerRefund = ["processing", "needs_attention", "failed"].includes(sub.refundStatus);
     const refundBlocked = activeRefund || failedOrUncertainSellerRefund;
+    const fullyRefundedCancellation = sub.status === "cancelled" &&
+      Number(sub.refundedSubtotal || 0) >= Number(sub.subtotal || 0) - 0.005 &&
+      !activeRefund && !failedOrUncertainSellerRefund;
     const eligible = canRelease && sub.status === "delivered" && !!sub.receivedAt &&
       net > 0 && !hasDispute && !refundBlocked;
-    const nextPayoutStatus = eligible ? "eligible" : (hasDispute || refundBlocked ? "held" : "not_ready");
+    const nextPayoutStatus = fullyRefundedCancellation
+      ? "cancelled"
+      : eligible ? "eligible" : (hasDispute || refundBlocked || sub.status === "cancelled" ? "held" : "not_ready");
     await SubOrder.updateOne(
       { _id: sub._id, payoutStatus: { $nin: ["queued", "paid"] }, disputeLock: { $ne: true } },
       { $set: { payoutStatus: nextPayoutStatus } }
@@ -103,7 +108,7 @@ exports.listPaymentOversight = asyncHandler(async (req, res) => {
       { $group: { _id: null, amount: { $sum: { $add: ["$_remaining", "$_reservedForThisSub"] } }, count: { $sum: 1 } } },
     ]),
     SubOrder.aggregate([
-      { $match: { payoutStatus: { $in: ["eligible", "held", "queued", "paid"] } } },
+      { $match: { payoutStatus: { $in: ["eligible", "held", "queued", "paid", "cancelled"] } } },
       { $group: {
         _id: "$payoutStatus",
         amount: { $sum: { $max: [0, { $subtract: [{ $subtract: ["$sellerAmount", { $ifNull: ["$refundedSellerAmount", 0] }] }, { $ifNull: ["$sellerFeeDeduction", 0] }] }] } },
@@ -212,6 +217,7 @@ exports.listPaymentOversight = asyncHandler(async (req, res) => {
       refundReview: { count: refundReview[0]?.count || 0, amount: refundReview[0]?.amount || 0 },
       payouts: {
         eligible: payoutSummary.eligible || { count: 0, amount: 0 },
+        cancelled: payoutSummary.cancelled || { count: 0, amount: 0 },
         held: payoutSummary.held || { count: 0, amount: 0 },
         queued: payoutSummary.queued || { count: 0, amount: 0 },
         paid: payoutSummary.paid || { count: 0, amount: 0 },
@@ -375,7 +381,7 @@ exports.reconcileSellerTransfer = asyncHandler(async (req, res) => {
 });
 
 exports.listSellerPayouts = asyncHandler(async (req, res) => {
-  const payoutStatus = oneOf(req.query.status, ["held", "eligible", "queued", "paid", "test_completed"], "payout status");
+  const payoutStatus = oneOf(req.query.status, ["held", "eligible", "queued", "paid", "cancelled", "test_completed"], "payout status");
   const page = parsePage(req.query.page);
   const filter = { payoutStatus: { $in: payoutStatus ? [payoutStatus] : ["held", "eligible", "queued", "paid", "test_completed"] } };
   const [rows, total] = await Promise.all([
