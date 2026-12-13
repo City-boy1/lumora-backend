@@ -45,7 +45,7 @@ exports.listDisputes = asyncHandler(async (req, res) => {
   const orderIds = [...new Set(rows.map((d) => String(d.order)))];
   const [users, subOrders, orders] = await Promise.all([
     User.find({ _id: { $in: userIds } }).select("name email").lean(),
-    SubOrder.find({ _id: { $in: subIds } }).select("subtotal refundedSubtotal sellerAmount refundedSellerAmount payoutStatus status receivedAt").lean(),
+    SubOrder.find({ _id: { $in: subIds } }).select("subtotal refundedSubtotal sellerAmount refundedSellerAmount payoutStatus status receivedAt refundStatus refundReference").lean(),
     ShopOrder.find({ _id: { $in: orderIds } }).select("refunds payment.status").lean(),
   ]);
   const byId = new Map(users.map((u) => [String(u._id), u]));
@@ -75,6 +75,8 @@ exports.listDisputes = asyncHandler(async (req, res) => {
         orderStatus: sub.status,
         receivedAt: sub.receivedAt || null,
         paymentStatus: parent?.payment?.status || "unknown",
+        refundStatus: sub.refundStatus || "none",
+        refundReference: sub.refundReference || "",
       } : { _id: d.subOrder },
       reason: d.reason,
       message: d.message,
@@ -106,7 +108,7 @@ exports.resolveDispute = asyncHandler(async (req, res) => {
   const returnNote = typeof req.body?.returnNote === "string" ? req.body.returnNote.trim().slice(0, 500) : "";
   if (returnRequired && !["buyer_to_seller", "seller_to_buyer"].includes(returnDirection)) throw new HttpError(400, "Choose who must return the product.");
 
-  const current = await Dispute.findOne({ _id: id, status: { $in: ["open", "resolving_refund"] } }).lean();
+  const current = await Dispute.findOne({ _id: id, status: { $in: ["open", "resolving_refund", "resolved_refund"] } }).lean();
   if (!current) {
     const exists = await Dispute.exists({ _id: id });
     if (!exists) throw new HttpError(404, "Dispute not found");
@@ -116,13 +118,14 @@ exports.resolveDispute = asyncHandler(async (req, res) => {
   const order = await ShopOrder.findById(current.order).lean();
   if (!sub || !order) throw new HttpError(404, "The seller order or payment record could not be found");
 
+  if (current.status === "resolved_refund" && !(status === "resolved_refund" && sub.refundStatus === "failed")) throw new HttpError(409, "This dispute is already resolved. Only a failed buyer refund can be retried here.");
   if (status !== "resolved_refund" && current.status !== "open") throw new HttpError(409, "This dispute is already being resolved. Refresh and review its status.");
 
   let refundAmount = 0;
   let remainingRefundable = 0;
   if (status === "resolved_refund") {
     if (order.payment?.status !== "paid" || sub.status !== "delivered") throw new HttpError(409, "A dispute refund requires a paid and delivered seller order.");
-    if (current.status === "resolving_refund" && Number(current.resolution?.refundAmount) > 0) {
+    if (["resolving_refund", "resolved_refund"].includes(current.status) && Number(current.resolution?.refundAmount) > 0) {
       // Resume the exact amount already durably staged; do not calculate against
       // the refund reservation created by the first attempt.
       refundAmount = Number(current.resolution.refundAmount);
@@ -142,7 +145,7 @@ exports.resolveDispute = asyncHandler(async (req, res) => {
     // crashes or times out, a retry resumes the same seller allocation rather
     // than leaving a falsely resolved dispute or creating a second refund.
     const staged = await Dispute.findOneAndUpdate(
-      { _id: id, status: { $in: ["open", "resolving_refund"] } },
+      { _id: id, status: { $in: ["open", "resolving_refund", "resolved_refund"] } },
       { $set: {
         status: "resolving_refund",
         adminNote: note.trim(),
