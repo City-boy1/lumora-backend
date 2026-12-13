@@ -89,7 +89,8 @@ async function notifyFinance({ subOrderId, stage, reason = "" }) {
       docs.push({ recipient: sub.buyer, type: "order_update", title: copy.buyerTitle, message: copy.buyerMessage, link: `/dashboard/orders?order=${order._id}`, relatedOrder: order._id });
     }
     if (docs.length) await Notification.insertMany(docs, { ordered: false });
-    const mode = process.env.PAYSTACK_AUTOMATED_PAYOUTS_MODE === "test" ? "TEST MODE · NO REAL MONEY" : "LUMORA";
+    const isTestMode = process.env.PAYSTACK_AUTOMATED_PAYOUTS_MODE === "test" || (!process.env.PAYSTACK_AUTOMATED_PAYOUTS_MODE && String(process.env.PAYSTACK_SECRET_KEY || "").startsWith("sk_test_"));
+    const mode = isTestMode ? "TEST MODE · NO REAL MONEY" : "LUMORA";
     if (seller?.email) await sendMail({
       to: seller.email, subject: copy.subject,
       text: `Hi ${seller.name || "Seller"},\n\n${copy.sellerText}\n\n${mode} · LUMORA`,
