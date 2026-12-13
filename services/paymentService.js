@@ -148,6 +148,30 @@ async function listPayoutProviders({ method }) {
     .filter((item) => item.name && item.code);
 }
 
+async function createSellerSubaccount({ businessName, accountNumber, bankCode, percentageCharge = 15, email = "", contactName = "", phone = "", metadata = {} }) {
+  if (!businessName || !/^\d{6,20}$/.test(String(accountNumber)) || !/^\d{1,10}$/.test(String(bankCode))) {
+    throw new Error("A verified Ghana bank account is required to create a seller subaccount.");
+  }
+  const charge = Number(percentageCharge);
+  if (!Number.isFinite(charge) || charge < 0 || charge > 100) throw new Error("Subaccount commission must be between 0 and 100 percent.");
+  const data = await requestPaystack("/subaccount", {
+    method: "POST",
+    body: {
+      business_name: String(businessName).slice(0, 100),
+      settlement_bank: String(bankCode),
+      account_number: String(accountNumber),
+      percentage_charge: charge,
+      description: "LUMORA seller subaccount; not attached to escrow checkout",
+      ...(email ? { primary_contact_email: String(email).slice(0, 100) } : {}),
+      ...(contactName ? { primary_contact_name: String(contactName).slice(0, 100) } : {}),
+      ...(phone ? { primary_contact_phone: String(phone).slice(0, 30) } : {}),
+      metadata,
+    },
+  });
+  if (!data?.subaccount_code) throw new Error("Paystack did not return a seller subaccount code.");
+  return { subaccountCode: String(data.subaccount_code), subaccountId: data.id != null ? String(data.id) : "", accountName: String(data.account_name || ""), active: data.active !== false };
+}
+
 async function createTransferRecipient({ type, name, accountNumber, bankCode, metadata = {} }) {
   if (!["ghipss", "mobile_money"].includes(type)) throw new Error("Unsupported Ghana payout recipient type.");
   if (!name || !accountNumber || !bankCode) throw new Error("Recipient details are incomplete.");
@@ -245,4 +269,4 @@ function verifyWebhookSignature(rawBody, headers = {}) {
   return received.length === expected.length && crypto.timingSafeEqual(expected, received);
 }
 
-module.exports = { createReference, startPayment, verifyPayment, createRefund, retryRefund, listRefundBanks, resolveBankAccount, fetchRefundByReference, fetchRefundById, verifyWebhookSignature, listPayoutProviders, createTransferRecipient, fetchTransferRecipient, listTransferRecipients, initiateSellerTransfer, finalizeSellerTransfer, verifySellerTransfer };
+module.exports = { createReference, startPayment, verifyPayment, createRefund, retryRefund, listRefundBanks, resolveBankAccount, fetchRefundByReference, fetchRefundById, verifyWebhookSignature, listPayoutProviders, createTransferRecipient, createSellerSubaccount, fetchTransferRecipient, listTransferRecipients, initiateSellerTransfer, finalizeSellerTransfer, verifySellerTransfer };
