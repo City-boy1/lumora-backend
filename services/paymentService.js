@@ -210,6 +210,12 @@ async function initiateSellerTransfer({ amount, recipientCode, reference, reason
   });
 }
 
+async function finalizeSellerTransfer({ transferCode, otp }) {
+  if (typeof transferCode !== "string" || !/^TRF_[A-Za-z0-9]+$/.test(transferCode)) throw new Error("A valid Paystack transfer code is required.");
+  if (typeof otp !== "string" || !/^\d{6}$/.test(otp)) throw new Error("Enter the six-digit Paystack transfer approval code.");
+  return requestPaystack("/transfer/finalize_transfer", { method: "POST", body: { transfer_code: transferCode, otp } });
+}
+
 async function verifySellerTransfer(reference) {
   if (typeof reference !== "string" || !/^[a-zA-Z0-9_-]{4,120}$/.test(reference)) throw new Error("A valid transfer reference is required.");
   return requestPaystack(`/transfer/verify/${encodeURIComponent(reference)}`);
@@ -233,4 +239,4 @@ function verifyWebhookSignature(rawBody, headers = {}) {
   return received.length === expected.length && crypto.timingSafeEqual(expected, received);
 }
 
-module.exports = { createReference, startPayment, verifyPayment, createRefund, retryRefund, listRefundBanks, resolveBankAccount, fetchRefundByReference, fetchRefundById, verifyWebhookSignature, listPayoutProviders, createTransferRecipient, listTransferRecipients, fetchTransferRecipient, initiateSellerTransfer, verifySellerTransfer };
+module.exports = { createReference, startPayment, verifyPayment, createRefund, retryRefund, listRefundBanks, resolveBankAccount, fetchRefundByReference, fetchRefundById, verifyWebhookSignature, listPayoutProviders, createTransferRecipient, listTransferRecipients, fetchTransferRecipient, initiateSellerTransfer, finalizeSellerTransfer, verifySellerTransfer };
