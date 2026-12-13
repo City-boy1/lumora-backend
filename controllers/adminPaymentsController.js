@@ -556,7 +556,7 @@ exports.verifyAndRecordSellerPayout = asyncHandler(async (req, res) => {
   const now = new Date();
   const testMode = String(transfer?.domain || "").toLowerCase() === "test";
   const updated = await SubOrder.findOneAndUpdate(
-    { _id: id, payoutStatus: { $ne: "paid" }, payoutTransferReference: { $in: ["", null, transferReference] } },
+    { _id: id, payoutStatus: { $nin: ["held", "paid"] }, payoutTransferReference: { $in: ["", null, transferReference] } },
     { $set: {
       payoutStatus: testMode ? "test_completed" : "paid",
       payoutTransferReference: transferReference,
