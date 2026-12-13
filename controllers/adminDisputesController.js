@@ -86,6 +86,7 @@ exports.listDisputes = asyncHandler(async (req, res) => {
       seller: { name: seller?.name || "Unknown", email: seller?.email || "" },
       store: { _id: d.store?._id, name: d.store?.name || "Unknown store" },
       resolvedAt: d.resolvedAt || null,
+      resolution: d.resolution || null,
       createdAt: d.createdAt,
     };
   });
@@ -100,6 +101,10 @@ exports.resolveDispute = asyncHandler(async (req, res) => {
   const note = req.body?.adminNote;
   if (typeof status !== "string" || !RESOLUTIONS.includes(status)) throw new HttpError(400, "Choose an outcome");
   if (typeof note !== "string" || note.trim().length < 3 || note.trim().length > 500) throw new HttpError(400, "Add a note of 3 to 500 characters");
+  const returnRequired = req.body?.returnRequired === true;
+  const returnDirection = returnRequired ? req.body?.returnDirection : "none";
+  const returnNote = typeof req.body?.returnNote === "string" ? req.body.returnNote.trim().slice(0, 500) : "";
+  if (returnRequired && !["buyer_to_seller", "seller_to_buyer"].includes(returnDirection)) throw new HttpError(400, "Choose who must return the product.");
 
   const current = await Dispute.findOne({ _id: id, status: "open" }).lean();
   if (!current) {
@@ -112,17 +117,25 @@ exports.resolveDispute = asyncHandler(async (req, res) => {
   if (!sub || !order) throw new HttpError(404, "The seller order or payment record could not be found");
 
   let refundAmount = 0;
+  let remainingRefundable = 0;
   if (status === "resolved_refund") {
     if (order.payment?.status !== "paid" || sub.status !== "delivered") throw new HttpError(409, "A dispute refund requires a paid and delivered seller order.");
     refundAmount = Number(req.body?.refundAmount);
     const reserved = (order.refunds || []).filter((refund) => ["pending", "processing", "needs_attention", "pending_review"].includes(refund.status))
       .reduce((sum, refund) => sum + (refund.sellerAllocations || []).filter((allocation) => String(allocation.subOrder) === String(sub._id)).reduce((inner, allocation) => inner + Number(allocation.amount || 0), 0), 0);
     const remaining = Math.max(0, Number(sub.subtotal || 0) - Number(sub.refundedSubtotal || 0) - reserved);
+    remainingRefundable = remaining;
     if (!Number.isFinite(refundAmount) || refundAmount <= 0 || refundAmount > remaining) throw new HttpError(400, "Enter a refund amount within this seller order remaining balance.");
   }
 
   const dispute = await Dispute.findOneAndUpdate({ _id: id, status: "open" },
-    { $set: { status, adminNote: note.trim(), resolvedBy: req.user.id, resolvedAt: new Date() } },
+    { $set: {
+      status, adminNote: note.trim(), resolvedBy: req.user.id, resolvedAt: new Date(),
+      resolution: {
+        outcome: status === "resolved_refund" ? (refundAmount >= remainingRefundable ? "refund_full" : "refund_partial") : status === "resolved_no_action" ? "seller_paid" : "closed",
+        refundAmount, returnRequired, returnDirection: returnRequired ? returnDirection : "none", returnNote, decidedAt: new Date(),
+      },
+    } },
     { returnDocument: "after" }).lean();
   if (!dispute) throw new HttpError(409, "This dispute was resolved by another admin. Refresh and review the latest status.");
 
