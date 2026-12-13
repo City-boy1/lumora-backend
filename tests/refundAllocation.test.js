@@ -118,3 +118,15 @@ test("rejects a targeted refund above that seller's remaining balance", () => {
     targetSubOrderId: "sub-a",
   }), /exceeds the remaining amount for this cancelled seller order/);
 });
+
+
+test("allocates a seller-fault processing fee separately from the 85/15 product split", () => {
+  const feeOrder = { itemsTotal: 100, deliveryFee: 0, payment: { processingFee: 1.99 }, refunds: [] };
+  const result = buildRefundAllocation({ order: feeOrder, subs, amount: 60, targetSubOrderId: "sub-a", processingFeeAmount: 1.19 });
+  assert.equal(result.processingFeeAmount, 1.19);
+  assert.equal(result.sellerAllocations[0].amount, 60);
+  assert.equal(result.sellerAllocations[0].sellerAmount, 51);
+  assert.equal(result.sellerAllocations[0].platformFee, 9);
+  assert.equal(result.sellerAllocations[0].processingFeeDeduction, 1.19);
+  assert.equal(60 + result.processingFeeAmount, 61.19);
+});
