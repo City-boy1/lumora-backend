@@ -8,7 +8,7 @@ const { logAudit } = require("../utils/audit");
 const { HttpError, asyncHandler } = require("../utils/validate");
 const { refundSellerAllocation } = require("../services/sellerOrderRefundService");
 
-const STATUSES = ["open", "resolved_refund", "resolved_no_action", "closed"];
+const STATUSES = ["open", "resolving_refund", "resolved_refund", "resolved_no_action", "closed"];
 const RESOLUTIONS = ["resolved_refund", "resolved_no_action", "closed"];
 const PAGE_SIZE = 20;
 
@@ -106,7 +106,7 @@ exports.resolveDispute = asyncHandler(async (req, res) => {
   const returnNote = typeof req.body?.returnNote === "string" ? req.body.returnNote.trim().slice(0, 500) : "";
   if (returnRequired && !["buyer_to_seller", "seller_to_buyer"].includes(returnDirection)) throw new HttpError(400, "Choose who must return the product.");
 
-  const current = await Dispute.findOne({ _id: id, status: "open" }).lean();
+  const current = await Dispute.findOne({ _id: id, status: { $in: ["open", "resolving_refund"] } }).lean();
   if (!current) {
     const exists = await Dispute.exists({ _id: id });
     if (!exists) throw new HttpError(404, "Dispute not found");
@@ -115,6 +115,8 @@ exports.resolveDispute = asyncHandler(async (req, res) => {
   const sub = await SubOrder.findById(current.subOrder).lean();
   const order = await ShopOrder.findById(current.order).lean();
   if (!sub || !order) throw new HttpError(404, "The seller order or payment record could not be found");
+
+  if (status !== "resolved_refund" && current.status !== "open") throw new HttpError(409, "This dispute is already being resolved. Refresh and review its status.");
 
   let refundAmount = 0;
   let remainingRefundable = 0;
@@ -126,6 +128,69 @@ exports.resolveDispute = asyncHandler(async (req, res) => {
     const remaining = Math.max(0, Number(sub.subtotal || 0) - Number(sub.refundedSubtotal || 0) - reserved);
     remainingRefundable = remaining;
     if (!Number.isFinite(refundAmount) || refundAmount <= 0 || !Number.isInteger(refundAmount * 100) || refundAmount > remaining) throw new HttpError(400, "Enter a refund amount with up to two decimal places within this seller order remaining balance.");
+  }
+
+  if (status === "resolved_refund") {
+    // Persist the decision-in-progress before contacting Paystack. If this request
+    // crashes or times out, a retry resumes the same seller allocation rather
+    // than leaving a falsely resolved dispute or creating a second refund.
+    const staged = await Dispute.findOneAndUpdate(
+      { _id: id, status: { $in: ["open", "resolving_refund"] } },
+      { $set: {
+        status: "resolving_refund",
+        adminNote: note.trim(),
+        resolution: {
+          outcome: refundAmount >= remainingRefundable ? "refund_full" : "refund_partial",
+          refundAmount, returnRequired, returnDirection: returnRequired ? returnDirection : "none",
+          returnNote, decidedAt: new Date(),
+        },
+      } },
+      { returnDocument: "after" }
+    ).lean();
+    if (!staged) throw new HttpError(409, "This dispute changed while the refund decision was being prepared. Refresh and review it.");
+
+    const refund = await refundSellerAllocation(sub._id, {
+      amount: refundAmount, allowDisputeResolution: true, actorId: req.user.id,
+      actorRole: "admin", reason: note.trim(),
+    });
+
+    // A definite rejection or an eligibility conflict is not a completed
+    // resolution. Keep the dispute open so an admin can correct and retry.
+    if (refund.skipped || (refund.status === "failed" && !refund.existing)) {
+      await Dispute.updateOne(
+        { _id: id, status: "resolving_refund" },
+        { $set: { status: "open" }, $unset: { resolution: 1 } }
+      );
+      throw new HttpError(409, refund.reason || "Paystack did not accept the refund. The dispute remains open.");
+    }
+
+    // initiated / existing / needsReview all mean a durable refund record and
+    // reserved seller allocation now exist. The refund itself remains pending
+    // until Paystack confirms it through reconciliation or webhook processing.
+    const dispute = await Dispute.findOneAndUpdate(
+      { _id: id, status: "resolving_refund" },
+      { $set: { status: "resolved_refund", resolvedBy: req.user.id, resolvedAt: new Date() } },
+      { returnDocument: "after" }
+    ).lean();
+    if (!dispute) throw new HttpError(409, "The refund is recorded, but the dispute status needs reconciliation. Refresh before retrying.");
+
+    await logAudit(req, {
+      action: "dispute_resolved", targetType: "dispute", targetId: dispute._id,
+      targetLabel: `Order ${dispute.orderNumber}`, reason: dispute.adminNote,
+      meta: { outcome: status, refundAmount, refundReference: refund.reference || "" },
+    });
+    try {
+      const refundState = refund.status || (refund.needsReview ? "needs attention" : "processing");
+      const outcomeText = `was approved for a buyer refund of GHS ${refundAmount.toFixed(2)} (Paystack status: ${String(refundState).replace(/_/g, " ")})`;
+      await Notification.insertMany([
+        { recipient: dispute.buyer, type: "general", title: "Your reported problem was reviewed", message: `Your report on order ${dispute.orderNumber} ${outcomeText}. Note from our team: ${dispute.adminNote}`, link: `/dashboard/orders?order=${dispute.order}`, isRead: false, relatedOrder: dispute.order },
+        { recipient: dispute.seller, type: "general", title: "A dispute on your order was reviewed", message: `The dispute on order ${dispute.orderNumber} ${outcomeText}. The affected seller balance remains held until the refund is confirmed. Note from our team: ${dispute.adminNote}`, link: `/dashboard/sales?sub=${dispute.subOrder}`, isRead: false, relatedOrder: dispute.order },
+      ]);
+    } catch (err) { console.error("dispute notification failed:", err.message); }
+    return res.json({
+      dispute: { _id: dispute._id, status: dispute.status, adminNote: dispute.adminNote, resolvedAt: dispute.resolvedAt },
+      refund,
+    });
   }
 
   const dispute = await Dispute.findOneAndUpdate({ _id: id, status: "open" },
