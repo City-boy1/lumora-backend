@@ -103,6 +103,11 @@ async function fetchRefundByReference(reference) {
   return data.find((refund) => refund.reference === reference) || null;
 }
 
+async function fetchRefundsForTransaction(transactionReference) {
+  if (typeof transactionReference !== "string" || !transactionReference.trim()) return [];
+  const data = await requestPaystack(`/refund?reference=${encodeURIComponent(transactionReference)}&perPage=100`);
+  return Array.isArray(data) ? data : [];
+}
 async function fetchRefundById(refundId) {
   if (!Number.isSafeInteger(Number(refundId)) || Number(refundId) < 1) return null;
   return requestPaystack(`/refund/${encodeURIComponent(refundId)}`);
