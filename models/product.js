@@ -47,5 +47,7 @@ productSchema.index({ reviewStatus: 1, category: 1, minPrice: 1, _id: 1 });
 productSchema.index({ reviewStatus: 1, ratingAverage: -1, ratingCount: -1, createdAt: -1 });
 productSchema.index({ createdBy: 1, createdAt: -1 });
 productSchema.index({ category: 1, reviewStatus: 1, createdAt: -1 });
+// Wildcard index supports category-defined option filters (size, storage, colour, etc.).
+productSchema.index({ "variants.attributes.$**": 1 });
 
 module.exports = mongoose.model("Product", productSchema);
