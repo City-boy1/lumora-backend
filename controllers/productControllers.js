@@ -388,23 +388,33 @@ const updateProduct = async (req, res) => {
     }
 
     const uploadedFiles = req.productImages || (req.file ? [req.file] : []);
-    if (!product.imgUrl && !uploadedFiles.length) {
-      return fail(req, res, 400, "Upload at least one product image.");
-    }
-    if (uploadedFiles.length > 4) return fail(req, res, 400, "A product can have up to 4 images.");
+    if (uploadedFiles.length > 4) return fail(req, res, 400, "Upload no more than 4 new images at a time.");
     const oldImages = product.images?.length ? [...product.images] : [product.imgUrl].filter(Boolean);
-    let activeImages = product.images?.length ? [...product.images] : [product.imgUrl].filter(Boolean);
+    let keptImages = oldImages;
+    if (req.body.existingImages !== undefined) {
+      let requested;
+      try { requested = JSON.parse(req.body.existingImages); } catch { return fail(req, res, 400, "The selected product gallery is invalid."); }
+      if (!Array.isArray(requested) || requested.length > 4 || requested.some((url) => typeof url !== "string" || !oldImages.includes(url))) {
+        return fail(req, res, 400, "Only existing images from this product can be kept.");
+      }
+      keptImages = [...new Set(requested)];
+    }
+    if (keptImages.length + uploadedFiles.length > 4) return fail(req, res, 400, "A product can have up to 4 images.");
+    if (!keptImages.length && !uploadedFiles.length) return fail(req, res, 400, "Keep or upload at least one product image.");
+    let activeImages = [...keptImages];
 
     if (title !== undefined) product.title = title.trim();
     if (description !== undefined) product.description = description.trim();
     if (categoryId) product.category = categoryId;
     if (uploadedFiles.length) {
-      activeImages = [];
-      req.uploadedImageUrls = activeImages;
+      req.uploadedImageUrls = [];
       for (const file of uploadedFiles) {
         const url = await saveFile({ folder: "products", name: crypto.randomBytes(16).toString("hex"), buffer: file.buffer, type: file.imageType });
         activeImages.push(url);
+        req.uploadedImageUrls.push(url);
       }
+    }
+    if (keptImages.length !== oldImages.length || oldImages.some((url, i) => url !== keptImages[i]) || uploadedFiles.length) {
       product.images = activeImages;
       product.imgUrl = activeImages[0];
     }
@@ -427,10 +437,8 @@ const updateProduct = async (req, res) => {
 
     await product.save();
     req.uploadedImageUrls = null;
-    if (uploadedFiles.length) {
-      for (const oldImage of oldImages) {
-        if (!activeImages.includes(oldImage)) await removeImageFile(oldImage);
-      }
+    for (const oldImage of oldImages) {
+      if (!activeImages.includes(oldImage)) await removeImageFile(oldImage);
     }
 
     const payoutSetupRequired = req.user?.role === "seller" && !(await hasConfirmedSellerPayoutDestination(getUserId(req)));
