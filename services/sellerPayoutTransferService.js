@@ -3,7 +3,6 @@ const ShopOrder = require("../models/shopOrder");
 const SubOrder = require("../models/subOrder");
 const Dispute = require("../models/dispute");
 const SellerPayoutDestination = require("../models/sellerPayoutDestination");
-const User = require("../models/user");
 const { initiateSellerTransfer, verifySellerTransfer } = require("./paymentService");
 
 const ENABLED = () => {
@@ -23,17 +22,21 @@ function minorUnits(amount) {
 async function eligibleSnapshot(subOrderId) {
   const sub = await SubOrder.findById(subOrderId).lean();
   if (!sub || sub.payoutStatus !== "eligible" || sub.status !== "delivered" || !sub.receivedAt) return null;
-  const [order, destination, dispute, seller] = await Promise.all([
-    ShopOrder.findById(sub.order).select("payment.status payment.refundStatus").lean(),
-    SellerPayoutDestination.findOne({ seller: sub.seller }).select("+paystackRecipientCode +providerResolvedNameEncrypted").lean(),
+  const [order, destination, dispute] = await Promise.all([
+    ShopOrder.findById(sub.order).select("payment.status refunds").lean(),
+    SellerPayoutDestination.findOne({ seller: sub.seller }).select("+paystackRecipientCode").lean(),
     Dispute.exists({ subOrder: sub._id, status: "open" }),
-    User.findById(sub.seller).select("email").lean(),
   ]);
   if (!order || order.payment?.status !== "paid" ||
       dispute || !destination || destination.status !== "confirmed" ||
       !destination.sellerConfirmedAt ||
       destination.recipientRegistrationStatus !== "created" ||
-      !destination.paystackRecipientCode || !seller?.email) return null;
+      !destination.paystackRecipientCode) return null;
+  const activeRefundForThisSeller = (order.refunds || []).some((refund) =>
+    ["pending", "processing", "needs_attention", "pending_review"].includes(refund.status) &&
+    (refund.sellerAllocations || []).some((allocation) => String(allocation.subOrder) === String(sub._id))
+  );
+  if (activeRefundForThisSeller) return null;
   const net = Math.max(0, Number(sub.sellerAmount || 0) - Number(sub.refundedSellerAmount || 0));
   if (net <= 0) return null;
   return { sub, destination, amount: minorUnits(net) };
