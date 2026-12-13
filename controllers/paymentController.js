@@ -48,34 +48,22 @@ async function markPaid(reference, verified) {
   const commissionBps = Number(order.payment?.commissionBps ?? 0);
   const safeBps = Number.isInteger(commissionBps) && commissionBps >= 0 && commissionBps <= 5000 ? commissionBps : 0;
   const subs = await SubOrder.find({ order: order._id }).select("_id subtotal payoutStatus receivedAt status").lean();
-  const hasCancelledSubs = subs.some((sub) => sub.status === "cancelled");
-  if (hasCancelledSubs) {
-    await ShopOrder.updateOne(
-      { _id: order._id, "payment.status": "paid" },
-      { $set: { "payment.refundStatus": "pending_review" } }
-    );
-  }
-
   for (const sub of subs) {
     const platformFee = Math.round((Number(sub.subtotal) * safeBps / 10000) * 100) / 100;
     const sellerAmount = Math.max(0, Math.round((Number(sub.subtotal) - platformFee) * 100) / 100);
-
-    // Webhooks and buyer verification can run more than once. Recalculate the
-    // money snapshot, but NEVER roll an already queued or paid payout backwards.
-    // A refund review or cancelled seller order must remain held.
-    const payoutStatus = ["queued", "paid"].includes(sub.payoutStatus)
-      ? sub.payoutStatus
-      : sub.status !== "cancelled" &&
-        sub.status === "delivered" &&
-        sub.receivedAt &&
-        ["none", "failed", "partially_refunded"].includes(current.payment?.refundStatus || "none")
-        ? "eligible"
-        : "held";
-
+    const payoutStatus = sub.status === "cancelled" ? "held"
+      : sub.status === "delivered" && sub.receivedAt ? "eligible" : "not_ready";
     await SubOrder.updateOne(
       { _id: sub._id, order: order._id, payoutStatus: { $nin: ["queued", "paid"] } },
       { $set: { sellerAmount, platformFee, payoutStatus } }
     );
+  }
+  const cancelledSubs = subs.filter((sub) => sub.status === "cancelled");
+  if (cancelledSubs.length) {
+    const { refundCancelledSellerOrder } = require("../services/sellerOrderRefundService");
+    for (const sub of cancelledSubs) {
+      await refundCancelledSellerOrder(sub._id, { actorRole: "system", reason: "Automatic refund: this seller order was cancelled before fulfilment." });
+    }
   }
   if (updated && subs.some((sub) => sub.status !== "cancelled")) {
     const freshSubs = await SubOrder.find({ order: order._id, status: { $ne: "cancelled" } }).lean();
