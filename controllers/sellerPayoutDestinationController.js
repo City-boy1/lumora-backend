@@ -100,7 +100,7 @@ exports.saveMyPayoutDestination = async (req, res) => {
     recipient = await createTransferRecipient({
       type: method === "mobile_money" ? "mobile_money" : "ghipss",
       name: accountName,
-      accountNumber,
+      accountNumber: method === "mobile_money" ? (accountNumber.startsWith("+233") ? accountNumber.slice(1) : accountNumber.startsWith("0") ? "233" + accountNumber.slice(1) : accountNumber) : accountNumber,
       bankCode: providerCode,
       metadata: { sellerId: String(req.user.id), payoutMethod: method, providerName },
     });
