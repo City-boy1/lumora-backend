@@ -236,7 +236,7 @@ async function retryFailedSellerPayout(subOrderId) {
 }
 
 async function finalizeSellerPayout(subOrderId, otp) {
-  const sub = await SubOrder.findById(subOrderId).select("payoutTransferReference payoutTransferProviderId payoutTransferStatus payoutStatus seller order sellerAmount refundedSellerAmount refundStatus").lean();
+  const sub = await SubOrder.findById(subOrderId).select("payoutTransferReference payoutTransferProviderId payoutTransferStatus payoutStatus seller order sellerAmount refundedSellerAmount refundStatus disputeLock").lean();
   if (!sub || sub.payoutTransferStatus !== "awaiting_approval" || !sub.payoutTransferProviderId) return { skipped: true, reason: "This payout is not waiting for an OTP approval." };
   const result = await finalizeSellerTransfer({ transferCode: sub.payoutTransferProviderId, otp });
   const status = String(result?.status || "").toLowerCase();
