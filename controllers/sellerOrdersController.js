@@ -102,6 +102,7 @@ const row = (s, order, buyer, dispute) => ({
     role: s.cancelledByRole || "unknown",
   } : null,
   cancelledAt: [...(s.timeline || [])].reverse().find((t) => t.status === "cancelled")?.at || null,
+  cancellationReason: [...(s.timeline || [])].reverse().find((t) => t.status === "cancelled")?.note || "",
   timeline: (s.timeline || []).map((t) => ({ status: t.status, at: t.at, note: t.note })),
   cancelRequest: shapeCancelRequest(s.cancelRequest),
   dispute: shapeDispute(dispute),
