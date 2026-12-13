@@ -30,13 +30,14 @@ function parseLines(raw) {
 
     const color = shortText(l.color);
     const size = shortText(l.size);
-    const key = `${l.productId}|${color}|${size}`;
+    const variantId = typeof l.variantId === "string" && OBJECT_ID.test(l.variantId) ? l.variantId : "";
+    const key = variantId ? l.productId + "|variant:" + variantId : l.productId + "|" + color + "|" + size;
     const price = Number(l.priceAtSelection);
     const priceAtSelection = Number.isFinite(price) && price >= 0 && price <= 10_000_000 ? price : undefined;
 
     const existing = map.get(key);
     if (existing) existing.quantity = Math.min(existing.quantity + quantity, MAX_QTY);
-    else if (map.size < MAX_LINES) map.set(key, { productId: l.productId, color, size, quantity: Math.min(quantity, MAX_QTY), priceAtSelection });
+    else if (map.size < MAX_LINES) map.set(key, { productId: l.productId, ...(variantId ? { variantId } : {}), color, size, quantity: Math.min(quantity, MAX_QTY), priceAtSelection });
   }
   return [...map.values()];
 }
@@ -53,6 +54,7 @@ const toClient = (lines) =>
     productId: String(l.productId),
     color: l.color || "",
     size: l.size || "",
+    ...(l.variantId ? { variantId: String(l.variantId) } : {}),
     quantity: l.quantity,
     ...(l.priceAtSelection != null ? { priceAtSelection: l.priceAtSelection } : {}),
   }));
@@ -62,7 +64,7 @@ const reply = (res, lines) => {
   res.json({ lines: clean, items: clean }); // both names, so either side of the app can read it
 };
 
-const variantOf = (product, line) => (product.variants || []).find((v) => (v.color || "") === line.color && (v.size || "") === line.size);
+const variantOf = (product, line) => (product.variants || []).find((v) => line.variantId ? String(v._id) === String(line.variantId) : (v.color || "") === line.color && (v.size || "") === line.size);
 
 /* ------------------------------------------------------------ saved cart */
 
@@ -142,7 +144,7 @@ exports.resolveCart = asyncHandler(async (req, res) => {
     const p = byId.get(line.productId);
     if (!p) continue; // deleted: drops out of the cart
 
-    const base = { productId: line.productId, color: line.color, size: line.size };
+    const base = { productId: line.productId, color: line.color, size: line.size, ...(line.variantId ? { variantId: line.variantId } : {}) };
     const visible = p.reviewStatus === "approved" && !hidden.has(String(p.createdBy));
 
     if (!visible) {
@@ -153,7 +155,7 @@ exports.resolveCart = asyncHandler(async (req, res) => {
 
     if (p.category) categoryIds.add(String(p.category));
     const variant = variantOf(p, line);
-    const out = { ...base, title: p.title, image: p.imgUrl || "", quantity: line.quantity, unitPrice: variant ? Number(variant.price) || 0 : 0, stock: variant ? Number(variant.stock) || 0 : 0 };
+    const out = { ...base, title: p.title, image: variant?.imageUrl || p.imgUrl || "", quantity: line.quantity, unitPrice: variant ? Number(variant.price) || 0 : 0, stock: variant ? Number(variant.stock) || 0 : 0, attributes: variant?.attributes ? Object.fromEntries(variant.attributes) : {} };
     if (line.priceAtSelection != null) out.priceAtSelection = line.priceAtSelection;
 
     if (!variant) {
@@ -228,7 +230,7 @@ exports.resolveCart = asyncHandler(async (req, res) => {
       _id: p._id,
       title: p.title,
       imgUrl: p.imgUrl,
-      variants: (p.variants || []).map((v) => ({ _id: v._id, color: v.color, size: v.size, stock: v.stock, price: v.price })),
+      variants: (p.variants || []).map((v) => ({ _id: v._id, color: v.color, size: v.size, attributes: v.attributes ? Object.fromEntries(v.attributes) : {}, stock: v.stock, price: v.price })),
       ratingAverage: p.ratingAverage || 0,
       ratingCount: p.ratingCount || 0,
       category: p.category || null,
