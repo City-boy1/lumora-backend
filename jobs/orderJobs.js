@@ -122,11 +122,12 @@ async function autoAcceptDelivered() {
 
   for (const sub of candidates) {
     const order = await ShopOrder.findById(sub.order)
-      .select("payment.status")
+      .select("payment.status refunds")
       .lean();
     if (order?.payment?.status !== "paid") continue;
     if (await Dispute.exists({ subOrder: sub._id, status: "open" })) continue;
 
+    const activeRefundForThisSeller = (order.refunds || []).some((refund) => ["pending", "processing", "needs_attention", "pending_review"].includes(refund.status) && (refund.sellerAllocations || []).some((allocation) => String(allocation.subOrder) === String(sub._id)));
     const now = new Date();
     const accepted = await SubOrder.findOneAndUpdate(
       {
@@ -142,7 +143,7 @@ async function autoAcceptDelivered() {
           receivedAt: now,
           receivedBy: "system",
           autoReceivedAt: now,
-          payoutStatus: "eligible",
+          payoutStatus: activeRefundForThisSeller ? "held" : "eligible",
         },
         $push: {
           timeline: {
