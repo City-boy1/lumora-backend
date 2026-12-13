@@ -35,6 +35,10 @@ async function refundSellerAllocation(subOrderId, { actorId = null, actorRole = 
   const active = (order.refunds || []).find((refund) => ACTIVE.includes(refund.status) &&
     (refund.sellerAllocations || []).some((allocation) => String(allocation.subOrder) === String(sub._id)));
   if (active) return { existing: true, reference: active.reference, status: active.status };
+  if (allowDisputeResolution && sub.refundStatus === "refunded" && sub.refundReference) {
+    const completed = (order.refunds || []).find((refund) => refund.reference === sub.refundReference && refund.status === "processed");
+    if (completed) return { existing: true, reference: completed.reference, status: "processed" };
+  }
 
   const reserved = (order.refunds || []).filter((refund) => ACTIVE.includes(refund.status)).reduce((sum, refund) =>
     sum + (refund.sellerAllocations || []).filter((allocation) => String(allocation.subOrder) === String(sub._id))
