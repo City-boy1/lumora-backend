@@ -155,6 +155,7 @@ exports.listPaymentOversight = asyncHandler(async (req, res) => {
       cancelledByRole: sub.cancelledByRole || null,
       cancelledBy: sub.cancelledBy ? { id: String(sub.cancelledBy._id || sub.cancelledBy), name: sub.cancelledBy.name || "", email: sub.cancelledBy.email || "", role: sub.cancelledByRole || "unknown" } : null,
       cancelledAt: [...(sub.timeline || [])].reverse().find((entry) => entry.status === "cancelled")?.at || null,
+      cancellationReason: [...(sub.timeline || [])].reverse().find((entry) => entry.status === "cancelled")?.note || "",
       receivedAt: sub.receivedAt || null,
     });
   }
@@ -285,6 +286,7 @@ exports.getPaymentDetail = asyncHandler(async (req, res) => {
         cancelledByRole: sub.cancelledByRole || null,
         cancelledBy: sub.cancelledBy ? { id: String(sub.cancelledBy._id || sub.cancelledBy), name: sub.cancelledBy.name || "", email: sub.cancelledBy.email || "", role: sub.cancelledByRole || "unknown" } : null,
         cancelledAt: [...(sub.timeline || [])].reverse().find((entry) => entry.status === "cancelled")?.at || null,
+        cancellationReason: [...(sub.timeline || [])].reverse().find((entry) => entry.status === "cancelled")?.note || "",
         timeline: (sub.timeline || []).map((entry) => ({ status: entry.status, at: entry.at, note: entry.note || "" })),
         receivedAt: sub.receivedAt || null, deliveredAt: sub.deliveredAt || null,
         payoutStatus: sub.payoutStatus, payoutTransferReference: sub.payoutTransferReference || "",
