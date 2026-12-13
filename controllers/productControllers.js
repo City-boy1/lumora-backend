@@ -186,11 +186,28 @@ const getProducts = async (req, res) => {
       const categoryQuery = isValidObjectId(category)
         ? { _id: new mongoose.Types.ObjectId(category), isActive: true }
         : { slug: String(category).slice(0, 100), isActive: true };
-      const found = await Category.findOne(categoryQuery).select("_id").lean();
+      const found = await Category.findOne(categoryQuery).select("_id variantAttributes").lean();
       if (!found) return send([]);
       // A parent selection includes its active children; a leaf selection stays precise.
       const descendants = await Category.find({ parent: found._id, isActive: true }).distinct("_id");
       match.category = { $in: [found._id, ...descendants] };
+
+      // Only category-declared attributes may become database filters.
+      const definitions = new Map((found.variantAttributes || []).map((item) => [item.key, item]));
+      const attributeConditions = {};
+      for (const [queryKey, rawValue] of Object.entries(req.query)) {
+        if (!queryKey.startsWith("attr_")) continue;
+        const key = queryKey.slice(5);
+        const definition = definitions.get(key);
+        if (!definition || typeof rawValue !== "string") continue;
+        const value = rawValue.trim().slice(0, 80);
+        if (!value) continue;
+        if (Array.isArray(definition.options) && definition.options.length && !definition.options.includes(value)) return send([]);
+        attributeConditions[`attributes.${key}`] = value;
+      }
+      if (Object.keys(attributeConditions).length) {
+        match.variants = { $elemMatch: { attributes: Object.fromEntries(Object.entries(attributeConditions).map(([key, value]) => [key.replace("attributes.", ""), value])) } };
+      }
     }
  
     const ratingMin = toNumber(minRating);
