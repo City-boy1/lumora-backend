@@ -7,7 +7,6 @@ const User = require("../models/user");
 const { initiateSellerTransfer, verifySellerTransfer } = require("./paymentService");
 
 const ENABLED = () => {
-  if (process.env.PAYSTACK_AUTOMATED_PAYOUTS_ENABLED !== "true") return false;
   const key = process.env.PAYSTACK_SECRET_KEY || "";
   const mode = process.env.PAYSTACK_AUTOMATED_PAYOUTS_MODE;
   if (mode === "test" && key.startsWith("sk_test_")) return true;
@@ -31,11 +30,8 @@ async function eligibleSnapshot(subOrderId) {
     User.findById(sub.seller).select("email").lean(),
   ]);
   if (!order || order.payment?.status !== "paid" ||
-      dispute || !destination || destination.status !== "verified" ||
-      destination.manualReviewStatus !== "approved" ||
-      destination.identityVerifiedAt == null ||
-      destination.ownershipMatchStatus !== "matched" ||
-      !destination.identityVerificationMethod ||
+      dispute || !destination || destination.status !== "confirmed" ||
+      !destination.sellerConfirmedAt ||
       destination.recipientRegistrationStatus !== "created" ||
       !destination.paystackRecipientCode || !seller?.email) return null;
   const net = Math.max(0, Number(sub.sellerAmount || 0) - Number(sub.refundedSellerAmount || 0));
