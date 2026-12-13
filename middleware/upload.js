@@ -9,7 +9,7 @@ function detectImage(buffer) {
 
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 3 * 1024 * 1024, files: 1, fields: 20, fieldSize: 100 * 1024 },
+  limits: { fileSize: 3 * 1024 * 1024, files: 4, fields: 20, fieldSize: 100 * 1024 },
   fileFilter: (req, file, cb) => {
     if (!["image/png", "image/jpeg", "image/webp"].includes(file.mimetype)) {
       return cb(new Error("Use a PNG, JPG or WebP image."));
@@ -18,21 +18,27 @@ const upload = multer({
   },
 });
 
-// Single "image" field, kept in memory until the storage service saves it
-// to the configured durable provider (Cloudinary or R2).
+// Supports the new 4-image gallery field and the old single-image field
+// while clients roll forward. Files remain in memory only until durable storage.
 const uploadProductImage = (req, res, next) => {
-  upload.single("image")(req, res, (err) => {
+  upload.fields([{ name: "images", maxCount: 4 }, { name: "image", maxCount: 1 }])(req, res, (err) => {
     if (err) {
       const message = err instanceof multer.MulterError && err.code === "LIMIT_FILE_SIZE"
-        ? "Image size must not exceed 3 MB."
-        : (err.message || "Image upload failed.");
+        ? "Each image must not exceed 3 MB before compression."
+        : err instanceof multer.MulterError && err.code === "LIMIT_FILE_COUNT"
+          ? "A product can have up to 4 images."
+          : (err.message || "Image upload failed.");
       return res.status(400).json({ message });
     }
-    if (req.file) {
-      const type = detectImage(req.file.buffer);
-      if (!type) return res.status(400).json({ message: "Use a valid PNG, JPG or WebP image." });
-      req.file.imageType = type;
+    const files = [...(req.files?.images || []), ...(req.files?.image || [])];
+    if (files.length > 4) return res.status(400).json({ message: "A product can have up to 4 images." });
+    for (const file of files) {
+      const type = detectImage(file.buffer);
+      if (!type) return res.status(400).json({ message: "Use valid PNG, JPG or WebP images." });
+      file.imageType = type;
     }
+    req.productImages = files;
+    req.file = files[0] || null;
     return next();
   });
 };
