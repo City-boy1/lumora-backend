@@ -87,11 +87,16 @@ exports.adminCancelSubOrder = asyncHandler(async (req, res) => {
       { _id: sub.order, "payment.status": "pending" },
       { $set: { "payment.status": "cancelled" } }
     );
-  } else if (parent?.payment?.status === "paid") {
-    await ShopOrder.updateOne(
-      { _id: sub.order, "payment.status": "paid" },
-      { $set: { "payment.refundStatus": "pending_review" } }
-    );
+  }
+
+  if (parent?.payment?.status === "paid") {
+    try {
+      const { refundCancelledSellerOrder } = require("../services/sellerOrderRefundService");
+      await refundCancelledSellerOrder(sub._id, { actorId: req.user.id, actorRole: "admin", reason });
+    } catch (error) {
+      console.error("admin cancellation automatic refund failed:", error.message);
+      await SubOrder.updateOne({ _id: sub._id }, { $set: { refundStatus: "needs_attention" } });
+    }
   }
 
   // Notify both sides. Account-critical, so no user switches. Never blocks the result.
