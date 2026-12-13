@@ -19,6 +19,10 @@ const orderSchema = new Schema(
     refunds: [{
       reference: { type: String, required: true },
       paystackRefundId: { type: String, default: "" },
+      provider: { type: String, enum: ["paystack", "manual"], default: "paystack" },
+      manualReference: { type: String, default: "" },
+      manualRecordedBy: { type: Schema.Types.ObjectId, ref: "User" },
+      manualRecordedAt: Date,
       amount: { type: Number, required: true, min: 0 },
       // Explicit allocation of each refund across seller product value and delivery.
       // These are accounting snapshots; the buyer still receives one Paystack refund.
