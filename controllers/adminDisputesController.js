@@ -332,6 +332,9 @@ exports.resolveDisputeSplit = asyncHandler(async (req, res) => {
   if (!mongoose.isValidObjectId(id)) throw new HttpError(400, "Invalid dispute id");
   const note = typeof req.body?.adminNote === "string" ? req.body.adminNote.trim() : "";
   if (note.length < 3 || note.length > 500) throw new HttpError(400, "Add a note of 3 to 500 characters.");
+  const returnRequired = req.body?.returnRequired === true;
+  const returnDirection = returnRequired ? req.body?.returnDirection : "none";
+  if (returnRequired && !["buyer_to_seller", "seller_to_buyer"].includes(returnDirection)) throw new HttpError(400, "Choose who must return the product.");
 
   const current = await Dispute.findOne({ _id: id, status: "open" }).lean();
   if (!current) throw new HttpError(409, "Only an open dispute can be split. Refresh and review its current status.");
@@ -415,10 +418,12 @@ exports.resolveDisputeSplit = asyncHandler(async (req, res) => {
       { _id: id, status: "resolving_split" },
       { $set: { "resolution.refundReference": refund.reference || "" } }
     );
-    if (refund.status !== "processed") {
+    const latestOrder = await ShopOrder.findById(order._id).lean();
+    const latestRefund = (latestOrder?.refunds || []).find((item) => item.reference === refund.reference);
+    if (latestRefund?.status !== "processed") {
       await logAudit(req, { action: "dispute_split_staged", targetType: "dispute", targetId: id, targetLabel: "Order " + current.orderNumber, reason: note,
-        meta: { buyerShareAmount: split.buyerShareAmount, sellerShareAmount: split.sellerShareAmount, platformCommission: split.platformCommission, sellerNetPayout: split.sellerNetPayout, refundReference: refund.reference || "", refundStatus: refund.status || "processing" } });
-      return res.status(202).json({ ok: true, status: "resolving_split", split, refund, message: "Buyer refund submitted. Seller payout remains held until Paystack confirms the refund." });
+        meta: { buyerShareAmount: split.buyerShareAmount, sellerShareAmount: split.sellerShareAmount, platformCommission: split.platformCommission, sellerNetPayout: split.sellerNetPayout, refundReference: refund.reference || "", refundStatus: latestRefund?.status || refund.status || "processing" } });
+      return res.status(202).json({ ok: true, status: "resolving_split", split, refund: { ...refund, status: latestRefund?.status || refund.status }, message: "Buyer refund submitted. Seller payout remains held until Paystack confirms the refund." });
     }
   }
 
