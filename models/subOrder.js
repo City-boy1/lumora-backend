@@ -61,6 +61,7 @@ const subOrderSchema = new Schema(
     refundedSubtotal: { type: Number, default: 0, min: 0 },
     refundedSellerAmount: { type: Number, default: 0, min: 0 },
     refundedPlatformFee: { type: Number, default: 0, min: 0 },
+    sellerFeeDeduction: { type: Number, default: 0, min: 0 },
     refundStatus: { type: String, enum: ["none", "processing", "needs_attention", "refunded", "failed"], default: "none", index: true },
     refundReference: { type: String, default: "", index: true },
     refundAmount: { type: Number, default: 0, min: 0 },
