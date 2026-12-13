@@ -3,7 +3,7 @@ const ShopOrder = require("../models/shopOrder");
 const SubOrder = require("../models/subOrder");
 const Dispute = require("../models/dispute");
 const SellerPayoutDestination = require("../models/sellerPayoutDestination");
-const { initiateSellerTransfer, finalizeSellerTransfer, verifySellerTransfer } = require("./paymentService");
+const { initiateSellerTransfer, finalizeSellerTransfer, verifySellerTransfer, fetchTransferRecipient } = require("./paymentService");
 
 const isTestMode = () => (process.env.PAYSTACK_AUTOMATED_PAYOUTS_MODE || ((process.env.PAYSTACK_SECRET_KEY || "").startsWith("sk_test_") ? "test" : "live")) === "test";
 
@@ -19,6 +19,27 @@ function minorUnits(amount) {
   const value = Math.round(Number(amount) * 100);
   if (!Number.isSafeInteger(value) || value < 1) throw new Error("Seller payout amount is invalid.");
   return value;
+}
+
+async function transferMatchesExpectedSeller(sub, transfer) {
+  if (!sub || String(transfer?.reference || "") !== String(sub.payoutTransferReference || "") ||
+      Number(transfer?.amount) !== minorUnits(Math.max(0, Number(sub.sellerAmount || 0) - Number(sub.refundedSellerAmount || 0))) ||
+      String(transfer?.currency || "").toUpperCase() !== "GHS") return false;
+  const [order, destination, dispute] = await Promise.all([
+    ShopOrder.findById(sub.order).select("payment.status").lean(),
+    SellerPayoutDestination.findOne({ seller: sub.seller }).select("+paystackRecipientCode +paystackRecipientId").lean(),
+    Dispute.exists({ subOrder: sub._id, status: "open" }),
+  ]);
+  if (!order || order.payment?.status !== "paid" || dispute || !destination || destination.status !== "confirmed" || !destination.sellerConfirmedAt) return false;
+  let expectedRecipient = String(destination.paystackRecipientId || "");
+  if (!expectedRecipient) {
+    const recipient = await fetchTransferRecipient(String(destination.paystackRecipientCode || ""));
+    expectedRecipient = recipient?.id != null ? String(recipient.id) : "";
+    if (!expectedRecipient) return false;
+    await SellerPayoutDestination.updateOne({ _id: destination._id }, { $set: { paystackRecipientId: expectedRecipient } });
+  }
+  const actualRecipient = transfer?.recipient && typeof transfer.recipient === "object" ? transfer.recipient.id : transfer?.recipient;
+  return String(actualRecipient || "") === expectedRecipient;
 }
 
 async function eligibleSnapshot(subOrderId) {
