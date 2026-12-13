@@ -22,3 +22,29 @@ test("variant parser accepts no assigned image and rejects invalid image indexes
   assert.match(parseVariants([{ color: "Black", size: "M", price: 10, stock: 1, imageIndex: -1 }]).error, /image/);
   assert.match(parseVariants([{ color: "Black", size: "M", price: 10, stock: 1, imageIndex: "not-an-index" }]).error, /image/);
 });
+
+test("category-defined variants require the configured attributes", () => {
+  const definitions = [
+    { key: "size", label: "Size", options: ["S", "M", "L"], required: true },
+    { key: "color", label: "Color", options: ["Black", "White"], required: false },
+  ];
+  assert.match(parseVariants([{ attributes: { color: "Black" }, price: 20, stock: 2 }], definitions).error, /Size/);
+  const valid = parseVariants([{ attributes: { size: "M", color: "Black", ignored: "value" }, price: 20, stock: 2 }], definitions);
+  assert.equal(valid.error, undefined);
+  assert.deepEqual(valid.variants[0].attributes, { size: "M", color: "Black" });
+});
+
+test("category-defined variants reject values outside the administrator options", () => {
+  const definitions = [{ key: "storage", label: "Storage", options: ["128GB", "256GB"], required: true }];
+  assert.match(parseVariants([{ attributes: { storage: "2TB" }, price: 100, stock: 1 }], definitions).error, /valid Storage/);
+});
+
+test("category-defined optional attributes may be omitted", () => {
+  const definitions = [
+    { key: "storage", label: "Storage", options: ["128GB", "256GB"], required: true },
+    { key: "color", label: "Color", options: [], required: false },
+  ];
+  const result = parseVariants([{ attributes: { storage: "128GB" }, price: 100, stock: 1 }], definitions);
+  assert.equal(result.error, undefined);
+  assert.deepEqual(result.variants[0].attributes, { storage: "128GB" });
+});
