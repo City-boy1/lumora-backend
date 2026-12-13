@@ -109,7 +109,7 @@ exports.listPaymentOversight = asyncHandler(async (req, res) => {
 
   const subOrders = orders.length
     ? await SubOrder.find({ order: { $in: orders.map((order) => order._id) } })
-        .select("order seller store subtotal sellerAmount platformFee refundedSubtotal refundedSellerAmount refundedPlatformFee payoutStatus status receivedAt")
+        .select("order seller store subtotal sellerAmount platformFee refundedSubtotal refundedSellerAmount refundedPlatformFee refundStatus refundReference refundAmount payoutStatus status receivedAt")
         .populate("seller", "name email")
         .lean()
     : [];
@@ -425,6 +425,9 @@ exports.listSellerPayouts = asyncHandler(async (req, res) => {
         refundedSellerAmount: Number(row.refundedSellerAmount || 0),
         refundedSubtotal: Number(row.refundedSubtotal || 0),
         refundedPlatformFee: Number(row.refundedPlatformFee || 0),
+        sellerRefundStatus: row.refundStatus || "none",
+        sellerRefundAmount: Number(row.refundAmount || 0),
+        sellerRefundReference: row.refundReference || "",
         payoutStatus: row.payoutStatus,
         orderStatus: row.status,
         receivedAt: row.receivedAt || null,
