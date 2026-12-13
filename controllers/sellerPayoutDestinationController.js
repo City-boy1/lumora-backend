@@ -112,18 +112,21 @@ exports.saveMyPayoutDestination = async (req, res) => {
   }
 
   let recipient = null;
-  if (getPayoutMode() === PAYOUT_MODES.REGISTERED_AUTO) {
-    try {
-      recipient = await createTransferRecipient({
-        type: method === "mobile_money" ? "mobile_money" : "ghipss",
-        name: accountName,
-        accountNumber: method === "mobile_money" ? (accountNumber.startsWith("+233") ? accountNumber.slice(1) : accountNumber.startsWith("0") ? "233" + accountNumber.slice(1) : accountNumber) : accountNumber,
-        bankCode: providerCode,
-        metadata: { sellerId: String(req.user.id), payoutMethod: method, providerName },
-      });
-    } catch (error) {
-      return res.status(502).json({ message: "Paystack could not register this payout destination. Registered-auto payouts require an active Paystack Transfers account. Your existing payout details have not been changed." });
+  let recipientError = null;
+  try {
+    recipient = await createTransferRecipient({
+      type: method === "mobile_money" ? "mobile_money" : "ghipss",
+      name: accountName,
+      accountNumber: method === "mobile_money" ? (accountNumber.startsWith("+233") ? accountNumber.slice(1) : accountNumber.startsWith("0") ? "233" + accountNumber.slice(1) : accountNumber) : accountNumber,
+      bankCode: providerCode,
+      metadata: { sellerId: String(req.user.id), payoutMethod: method, providerName },
+    });
+  } catch (error) {
+    recipientError = error;
+    if (getPayoutMode() === PAYOUT_MODES.REGISTERED_AUTO) {
+      return res.status(502).json({ message: "Paystack could not register this payout destination. Registered-auto payouts require a valid Paystack recipient. Your existing payout details have not been changed." });
     }
+    console.error("Paystack recipient pre-registration unavailable in Starter mode:", error.message);
   }
 
   const sameExistingDetails = existing && existing.method === method && existing.providerCode === providerCode &&
@@ -173,7 +176,7 @@ exports.saveMyPayoutDestination = async (req, res) => {
     updatedBySellerAt: now,
     // Clear obsolete provider-verification state. Payout details are seller-confirmed,
     // not verified through Paystack or manually approved by an admin.
-    recipientRegistrationStatus: savedRecipient ? "created" : "not_started",
+    recipientRegistrationStatus: savedRecipient ? "created" : recipientError ? "failed" : "not_started",
     paystackRecipientCode: savedRecipient?.recipientCode || "",
     paystackRecipientId: savedRecipient?.recipientId || "",
     paystackSubaccountCode: subaccount?.subaccountCode || "",
