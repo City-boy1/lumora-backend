@@ -21,6 +21,7 @@ const orderSchema = new Schema(
       paystackRefundId: { type: String, default: "" },
       provider: { type: String, enum: ["paystack", "manual"], default: "paystack" },
       manualReference: { type: String, default: "" },
+      replacesReference: { type: String, default: "" },
       manualRecordedBy: { type: Schema.Types.ObjectId, ref: "User" },
       manualRecordedAt: Date,
       amount: { type: Number, required: true, min: 0 },
