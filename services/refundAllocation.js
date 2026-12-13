@@ -17,9 +17,10 @@ function allocateCents(totalCents, rows) {
   return parts.map((part) => part.cents);
 }
 
-function buildRefundAllocation({ order, subs, amount, targetSubOrderId = null }) {
+function buildRefundAllocation({ order, subs, amount, targetSubOrderId = null, processingFeeAmount = 0 }) {
   const cents = Math.round(Number(amount) * 100);
-  if (!Number.isSafeInteger(cents) || cents <= 0) throw new HttpError(400, "Refund amount must be positive.");
+  const processingFeeCents = Math.round(Number(processingFeeAmount || 0) * 100);
+  if (!Number.isSafeInteger(cents) || cents <= 0 || !Number.isSafeInteger(processingFeeCents) || processingFeeCents < 0) throw new HttpError(400, "Refund amount must be positive.");
   const processedRefunds = (order.refunds || []).filter((refund) => refund.status === "processed");
   const alreadyProductRefunded = processedRefunds.reduce((sum, refund) =>
     sum + (refund.sellerAllocations || []).reduce((inner, allocation) => inner + Math.round(Number(allocation.amount || 0) * 100), 0), 0);
@@ -48,6 +49,8 @@ function buildRefundAllocation({ order, subs, amount, targetSubOrderId = null })
     weightCents: Math.max(0, Math.round((Number(sub.subtotal || 0) - Number(sub.refundedSubtotal || 0)) * 100)),
   }));
   const sellerProductCents = allocateCents(productCents, weights);
+  const feeWeights = allocationSubs.map((sub) => ({ weightCents: Math.max(0, Math.round(Number(sub.subtotal || 0) * 100)) }));
+  const sellerFeeCents = processingFeeCents ? allocateCents(processingFeeCents, feeWeights) : allocationSubs.map(() => 0);
   const allocations = allocationSubs.map((sub, index) => {
     const allocationCents = sellerProductCents[index];
     const remainingSubtotalCents = Math.max(0, Math.round((Number(sub.subtotal || 0) - Number(sub.refundedSubtotal || 0)) * 100));
@@ -67,6 +70,7 @@ function buildRefundAllocation({ order, subs, amount, targetSubOrderId = null })
       amount: allocationCents / 100,
       sellerAmount: sellerRefundCents / 100,
       platformFee: feeRefundCents / 100,
+      processingFeeDeduction: sellerFeeCents[index] / 100,
     };
   }).filter((allocation) => allocation.amount > 0);
 
@@ -74,7 +78,7 @@ function buildRefundAllocation({ order, subs, amount, targetSubOrderId = null })
   if (allocatedProductCents !== productCents || allocatedProductCents + deliveryCents !== cents) {
     throw new HttpError(409, "The refund allocation does not reconcile. This refund needs finance review.");
   }
-  return { sellerAllocations: allocations, deliveryAmount: deliveryCents / 100 };
+  return { sellerAllocations: allocations, deliveryAmount: deliveryCents / 100, processingFeeAmount: processingFeeCents / 100 };
 }
 
 module.exports = { allocateCents, buildRefundAllocation };
