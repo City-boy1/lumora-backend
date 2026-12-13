@@ -1,7 +1,9 @@
 const mongoose = require("mongoose");
 const ShopOrder = require("../models/shopOrder");
 const SubOrder = require("../models/subOrder");
-const { verifyPayment, verifyWebhookSignature, startPayment, createReference } = require("../services/paymentService");
+const SellerPayoutDestination = require("../models/sellerPayoutDestination");
+const Dispute = require("../models/dispute");
+const { verifyPayment, verifyWebhookSignature, startPayment, createReference, fetchTransferRecipient } = require("../services/paymentService");
 const User = require("../models/user");
 const { notifyOrderPlaced } = require("../utils/orderNotify");
 const { HttpError, asyncHandler } = require("../utils/validate");
@@ -228,3 +230,43 @@ exports.paystackWebhook = asyncHandler(async (req, res) => {
   if (verified?.status === "success") await markPaid(String(event.data.reference), verified);
   return res.sendStatus(200);
 });
+
+// Paystack server-side transfer approval URL. It only approves a transfer that
+// exactly matches a locked, admin-initiated LUMORA seller settlement.
+exports.transferApproval = async (req, res) => {
+  try {
+    const body = req.body || {};
+    const reference = String(body.reference || "");
+    const amount = Number(body.amount);
+    const currency = String(body.currency || "").toUpperCase();
+    const source = String(body.source || "").toLowerCase();
+    const recipientValue = body.recipient && typeof body.recipient === "object" ? body.recipient.id : body.recipient;
+    if (!reference || !Number.isSafeInteger(amount) || amount < 1 || currency !== "GHS" || source !== "balance") return res.status(400).json({});
+
+    const sub = await SubOrder.findOne({ payoutTransferReference: reference }).lean();
+    if (!sub || sub.status !== "delivered" || !sub.receivedAt || !["queued", "paid", "test_completed"].includes(sub.payoutStatus)) return res.status(400).json({});
+    const [order, destination, dispute] = await Promise.all([
+      ShopOrder.findById(sub.order).select("payment.status refunds").lean(),
+      SellerPayoutDestination.findOne({ seller: sub.seller }).select("+paystackRecipientCode +paystackRecipientId").lean(),
+      Dispute.exists({ subOrder: sub._id, status: "open" }),
+    ]);
+    if (!order || order.payment?.status !== "paid" || dispute || !destination || destination.status !== "confirmed" || !destination.sellerConfirmedAt) return res.status(400).json({});
+    const activeRefund = (order.refunds || []).some((refund) => ["pending", "processing", "needs_attention", "pending_review"].includes(refund.status) && (refund.sellerAllocations || []).some((allocation) => String(allocation.subOrder) === String(sub._id)));
+    if (activeRefund) return res.status(400).json({});
+    const expectedAmount = Math.round(Math.max(0, Number(sub.sellerAmount || 0) - Number(sub.refundedSellerAmount || 0)) * 100);
+    if (amount !== expectedAmount || expectedAmount <= 0) return res.status(400).json({});
+
+    let recipientId = String(destination.paystackRecipientId || "");
+    if (!recipientId) {
+      const recipient = await fetchTransferRecipient(String(destination.paystackRecipientCode || ""));
+      recipientId = recipient?.id != null ? String(recipient.id) : "";
+      if (!recipientId) return res.status(400).json({});
+      await SellerPayoutDestination.updateOne({ _id: destination._id }, { $set: { paystackRecipientId: recipientId } });
+    }
+    if (String(recipientValue || "") !== recipientId) return res.status(400).json({});
+    return res.status(200).json({});
+  } catch (error) {
+    console.error("Paystack transfer approval validation failed:", error.message);
+    return res.status(400).json({});
+  }
+};
