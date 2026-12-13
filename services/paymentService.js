@@ -168,12 +168,18 @@ async function createTransferRecipient({ type, name, accountNumber, bankCode, me
   }
   return {
     recipientCode: String(data.recipient_code),
+    recipientId: data.id != null ? String(data.id) : "",
     recipientName: String(data.name || name),
     active: data.active === true,
     type: data.type,
   };
 }
 
+
+async function fetchTransferRecipient(recipientCode) {
+  if (typeof recipientCode !== "string" || !/^RCP_[A-Za-z0-9]+$/.test(recipientCode)) throw new Error("A valid Paystack recipient code is required.");
+  return requestPaystack(`/transferrecipient/${encodeURIComponent(recipientCode)}`);
+}
 
 async function listTransferRecipients({ page = 1, perPage = 100 } = {}) {
   const safePage = Math.max(1, Math.min(10, Number(page) || 1));
@@ -239,4 +245,4 @@ function verifyWebhookSignature(rawBody, headers = {}) {
   return received.length === expected.length && crypto.timingSafeEqual(expected, received);
 }
 
-module.exports = { createReference, startPayment, verifyPayment, createRefund, retryRefund, listRefundBanks, resolveBankAccount, fetchRefundByReference, fetchRefundById, verifyWebhookSignature, listPayoutProviders, createTransferRecipient, listTransferRecipients, fetchTransferRecipient, initiateSellerTransfer, finalizeSellerTransfer, verifySellerTransfer };
+module.exports = { createReference, startPayment, verifyPayment, createRefund, retryRefund, listRefundBanks, resolveBankAccount, fetchRefundByReference, fetchRefundById, verifyWebhookSignature, listPayoutProviders, createTransferRecipient, fetchTransferRecipient, listTransferRecipients, fetchTransferRecipient, initiateSellerTransfer, finalizeSellerTransfer, verifySellerTransfer };
