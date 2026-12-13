@@ -7,8 +7,9 @@ const Notification = require("../models/notification");
 const { logAudit } = require("../utils/audit");
 const { HttpError, asyncHandler } = require("../utils/validate");
 const { refundSellerAllocation } = require("../services/sellerOrderRefundService");
+const { calculateDisputeRefund } = require("../services/disputeSplit");
 
-const STATUSES = ["open", "resolving_refund", "resolved_refund", "resolved_no_action", "closed"];
+const STATUSES = ["open", "resolving_refund", "resolving_split", "resolved_refund", "resolved_split", "resolved_no_action", "closed"];
 const RESOLUTIONS = ["resolved_refund", "resolved_no_action", "closed"];
 const PAGE_SIZE = 20;
 
@@ -264,4 +265,165 @@ exports.resolveDispute = asyncHandler(async (req, res) => {
     ]);
   } catch (err) { console.error("dispute notification failed:", err.message); }
   res.json({ dispute: { _id: dispute._id, status: dispute.status, adminNote: dispute.adminNote, resolvedAt: dispute.resolvedAt }, refund });
+});
+
+
+/**
+ * Finalize a staged split only after its buyer refund is confirmed processed.
+ * The seller's payout is then released through the shared PAYOUT_MODE engine.
+ */
+exports.finalizeSplitDispute = async (disputeId) => {
+  const dispute = await Dispute.findOne({ _id: disputeId, status: "resolving_split" }).lean();
+  if (!dispute) return { skipped: true, reason: "Split dispute is not awaiting finalization." };
+  const resolution = dispute.resolution || {};
+  const order = await ShopOrder.findById(dispute.order).lean();
+  const sub = await SubOrder.findById(dispute.subOrder).lean();
+  if (!order || !sub) return { skipped: true, reason: "Split dispute order could not be found." };
+
+  if (Number(resolution.buyerShareAmount || 0) > 0) {
+    const refund = (order.refunds || []).find((item) => item.reference === resolution.refundReference);
+    if (!refund || refund.status !== "processed") {
+      return { pending: true, reason: "The buyer refund must be confirmed by Paystack before seller payout is released." };
+    }
+  }
+
+  const now = new Date();
+  const sellerNet = Math.max(0, Number(resolution.sellerNetPayout || 0));
+  const updatedSub = await SubOrder.findOneAndUpdate(
+    { _id: sub._id, disputeLock: true, payoutStatus: "held" },
+    { $set: {
+      disputeLock: false,
+      ...(sellerNet > 0 ? { payoutStatus: "eligible", receivedAt: sub.receivedAt || now, receivedBy: sub.receivedBy || "system" } : { payoutStatus: "not_ready" }),
+    } },
+    { returnDocument: "after" }
+  ).lean();
+  if (!updatedSub && sub.disputeLock) return { skipped: true, reason: "Seller payout hold changed; reconciliation is required." };
+
+  const completed = await Dispute.findOneAndUpdate(
+    { _id: dispute._id, status: "resolving_split" },
+    { $set: { status: "resolved_split", resolvedAt: now } },
+    { returnDocument: "after" }
+  ).lean();
+  if (!completed) return { skipped: true, reason: "Split dispute state changed during finalization." };
+
+  let payout = null;
+  if (sellerNet > 0) {
+    try {
+      const { executeSellerPayout } = require("../services/sellerPayoutTransferService");
+      payout = await executeSellerPayout({ orderId: order._id, subOrderId: sub._id });
+    } catch (error) {
+      payout = { skipped: true, reason: "Seller share is eligible but payout needs admin review: " + error.message };
+    }
+  }
+
+  try {
+    await Notification.insertMany([
+      { recipient: completed.buyer, type: "general", title: "Dispute split resolved", message: "The dispute on order " + completed.orderNumber + " has been resolved. Your refund share is GHS " + Number(resolution.buyerShareAmount || 0).toFixed(2) + ".", link: "/dashboard/orders?order=" + completed.order, isRead: false, relatedOrder: completed.order },
+      { recipient: completed.seller, type: "general", title: "Dispute split resolved", message: "The dispute on order " + completed.orderNumber + " has been resolved. Your gross share is GHS " + Number(resolution.sellerShareAmount || 0).toFixed(2) + "; your net payout is GHS " + sellerNet.toFixed(2) + ".", link: "/dashboard/sales?sub=" + completed.subOrder, isRead: false, relatedOrder: completed.order },
+    ]);
+  } catch (error) { console.error("split dispute notification failed:", error.message); }
+
+  return { ok: true, dispute: completed, payout };
+};
+
+/** POST /api/admin/disputes/:id/split */
+exports.resolveDisputeSplit = asyncHandler(async (req, res) => {
+  const { id } = req.params;
+  if (!mongoose.isValidObjectId(id)) throw new HttpError(400, "Invalid dispute id");
+  const note = typeof req.body?.adminNote === "string" ? req.body.adminNote.trim() : "";
+  if (note.length < 3 || note.length > 500) throw new HttpError(400, "Add a note of 3 to 500 characters.");
+
+  const current = await Dispute.findOne({ _id: id, status: "open" }).lean();
+  if (!current) throw new HttpError(409, "Only an open dispute can be split. Refresh and review its current status.");
+  const [sub, order] = await Promise.all([
+    SubOrder.findById(current.subOrder).lean(),
+    ShopOrder.findById(current.order).lean(),
+  ]);
+  if (!sub || !order || order.payment?.status !== "paid" || sub.status !== "delivered") {
+    throw new HttpError(409, "A split requires a paid and delivered seller order.");
+  }
+  if (sub.payoutStatus === "paid" || sub.payoutStatus === "test_completed" || sub.payoutTransferReference) {
+    throw new HttpError(409, "This seller has already been paid. A split cannot be executed safely.");
+  }
+  if (sub.refundStatus === "processing" || sub.refundStatus === "needs_attention" ||
+      (order.refunds || []).some((refund) => ["pending", "processing", "needs_attention", "pending_review"].includes(refund.status) &&
+        (refund.sellerAllocations || []).some((allocation) => String(allocation.subOrder) === String(sub._id)))) {
+    throw new HttpError(409, "A refund is already in progress for this seller order. Reconcile it before splitting.");
+  }
+
+  const remainingAmount = Math.max(0, Math.round((Number(sub.subtotal || 0) - Number(sub.refundedSubtotal || 0)) * 100) / 100);
+  let split;
+  try {
+    split = calculateDisputeRefund({
+      remainingAmount,
+      splitMode: req.body?.splitMode || "amount",
+      buyerSharePercent: req.body?.buyerSharePercent,
+      refundAmount: req.body?.buyerShareAmount,
+      commissionBps: Number(order.payment?.commissionBps ?? 1500),
+    });
+  } catch (error) { throw new HttpError(400, error.message); }
+
+  const now = new Date();
+  const staged = await Dispute.findOneAndUpdate(
+    { _id: id, status: "open" },
+    { $set: {
+      status: "resolving_split",
+      adminNote: note,
+      resolution: {
+        outcome: "split",
+        refundAmount: split.refundAmount,
+        buyerShareAmount: split.buyerShareAmount,
+        sellerShareAmount: split.sellerShareAmount,
+        sellerGrossRemainder: split.sellerGrossRemainder,
+        platformCommission: split.platformCommission,
+        sellerNetPayout: split.sellerNetPayout,
+        splitMode: split.splitMode,
+        buyerSharePercent: split.buyerSharePercent,
+        returnRequired: req.body?.returnRequired === true,
+        returnDirection: req.body?.returnRequired === true ? req.body?.returnDirection : "none",
+        returnNote: String(req.body?.returnNote || "").trim().slice(0, 500),
+        decidedAt: now,
+      },
+    } },
+    { returnDocument: "after" }
+  ).lean();
+  if (!staged) throw new HttpError(409, "The dispute changed while the split was being prepared.");
+  const locked = await SubOrder.findOneAndUpdate(
+    { _id: sub._id, payoutStatus: { $nin: ["queued", "paid", "test_completed"] }, disputeLock: { $ne: true } },
+    { $set: { disputeLock: true, payoutStatus: "held" } },
+    { returnDocument: "after" }
+  ).lean();
+  if (!locked) {
+    await Dispute.updateOne({ _id: id, status: "resolving_split" }, { $set: { status: "open" }, $unset: { resolution: 1 } });
+    throw new HttpError(409, "Seller payout could not be locked. Refresh and retry.");
+  }
+
+  let refund = null;
+  if (split.buyerShareAmount > 0) {
+    refund = await refundSellerAllocation(sub._id, {
+      amount: split.buyerShareAmount,
+      allowDisputeResolution: true,
+      actorId: req.user.id,
+      actorRole: "admin",
+      reason: note,
+    });
+    if (refund.skipped || (refund.status === "failed" && !refund.existing)) {
+      await Dispute.updateOne({ _id: id, status: "resolving_split" }, { $set: { status: "open" }, $unset: { resolution: 1 } });
+      throw new HttpError(409, refund.reason || "Paystack did not accept the buyer refund. The seller balance remains held.");
+    }
+    await Dispute.updateOne(
+      { _id: id, status: "resolving_split" },
+      { $set: { "resolution.refundReference": refund.reference || "" } }
+    );
+    if (refund.status !== "processed") {
+      await logAudit(req, { action: "dispute_split_staged", targetType: "dispute", targetId: id, targetLabel: "Order " + current.orderNumber, reason: note,
+        meta: { buyerShareAmount: split.buyerShareAmount, sellerShareAmount: split.sellerShareAmount, platformCommission: split.platformCommission, sellerNetPayout: split.sellerNetPayout, refundReference: refund.reference || "", refundStatus: refund.status || "processing" } });
+      return res.status(202).json({ ok: true, status: "resolving_split", split, refund, message: "Buyer refund submitted. Seller payout remains held until Paystack confirms the refund." });
+    }
+  }
+
+  const result = await exports.finalizeSplitDispute(id);
+  await logAudit(req, { action: "dispute_split_resolved", targetType: "dispute", targetId: id, targetLabel: "Order " + current.orderNumber, reason: note,
+    meta: { buyerShareAmount: split.buyerShareAmount, sellerShareAmount: split.sellerShareAmount, platformCommission: split.platformCommission, sellerNetPayout: split.sellerNetPayout, refundReference: refund?.reference || "" } });
+  return res.status(200).json({ ok: true, status: "resolved_split", split, refund, payout: result.payout || null });
 });
