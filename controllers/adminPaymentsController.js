@@ -799,6 +799,9 @@ exports.applyRefundEvent = async (reference, status, providerData = {}) => {
         "payment.refundStatus": localStatus === "needs_attention" ? "needs_attention" : "processing",
       } }
     );
+    for (const allocation of refund.sellerAllocations || []) {
+      await SubOrder.updateOne({ _id: allocation.subOrder, order: order._id }, { $set: { refundStatus: localStatus, refundReference: reference, refundAmount: Number(allocation.amount || 0) } });
+    }
     return ShopOrder.findById(order._id);
   }
 
