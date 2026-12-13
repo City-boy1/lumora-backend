@@ -42,6 +42,7 @@ productSchema.pre("validate", function syncVariantTotals(next) {
 });
 
 productSchema.index({ reviewStatus: 1, createdAt: -1, _id: -1 });
+productSchema.index({ title: "text", description: "text", "variants.color": "text", "variants.size": "text" }, { weights: { title: 10, description: 3, "variants.color": 2, "variants.size": 2 }, name: "product_catalog_text" });
 productSchema.index({ reviewStatus: 1, category: 1, createdAt: -1, _id: -1 });
 productSchema.index({ reviewStatus: 1, category: 1, minPrice: 1, _id: 1 });
 productSchema.index({ reviewStatus: 1, ratingAverage: -1, ratingCount: -1, createdAt: -1 });
