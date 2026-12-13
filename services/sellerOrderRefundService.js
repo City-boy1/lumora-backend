@@ -64,7 +64,7 @@ async function refundSellerAllocation(subOrderId, { actorId = null, actorRole = 
   try {
     await session.withTransaction(async () => {
       const claimedSub = await SubOrder.findOneAndUpdate({
-        _id: sub._id, status: sub.status, payoutStatus: { $nin: ["queued", "paid"] },
+        _id: sub._id, status: sub.status, payoutStatus: { $nin: ["queued", "paid"] }, disputeLock: allowDisputeResolution ? true : { $ne: true },
         payoutTransferStatus: { $in: ["not_started", "failed"] },
         refundStatus: { $in: ["none", "failed"] },
       }, { $set: { refundStatus: "processing", refundReference: reference, refundAmount: amount, payoutStatus: "held" } }, { new: true, session });
