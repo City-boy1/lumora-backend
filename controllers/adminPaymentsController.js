@@ -189,6 +189,8 @@ exports.listPaymentOversight = asyncHandler(async (req, res) => {
           processedAt: refund.processedAt,
           deliveryAmount: Number(refund.deliveryAmount || 0),
           processingFeeAmount: Number(refund.processingFeeAmount || 0),
+          provider: refund.provider || "paystack",
+          manualReference: refund.manualReference || "",
           sellerAllocations: (refund.sellerAllocations || []).map((allocation) => ({
             subOrder: allocation.subOrder,
             seller: allocation.seller,
