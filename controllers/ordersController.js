@@ -295,7 +295,7 @@ exports.createOrder = asyncHandler(async (req, res) => {
       image: v.imageUrl || p.imgUrl || "",
       color: v.color || "",
       size: v.size || "",
-      attributes: v.attributes ? Object.fromEntries(v.attributes) : {},
+      attributes: v.attributes instanceof Map ? Object.fromEntries(v.attributes) : (v.attributes && typeof v.attributes === "object" ? { ...v.attributes } : {}),
       unitPrice: v.price,
       quantity,
       lineTotal: money(v.price * quantity),
