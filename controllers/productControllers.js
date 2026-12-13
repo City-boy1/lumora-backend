@@ -328,7 +328,11 @@ const getProducts = async (req, res) => {
 /* GET /api/products/best-selling - based only on delivered orders */
 const getBestSellingProducts = async (req, res) => {
   try {
-    if (bestSellingCache.products && bestSellingCache.expiresAt > Date.now()) {\n      res.set("Cache-Control", "public, max-age=30, s-maxage=120, stale-while-revalidate=300");\n      return res.status(200).json({ products: bestSellingCache.products });\n    }\n    const [hiddenSellerIds, sold] = await Promise.all([
+    if (bestSellingCache.products && bestSellingCache.expiresAt > Date.now()) {
+      res.set("Cache-Control", "public, max-age=30, s-maxage=120, stale-while-revalidate=300");
+      return res.status(200).json({ products: bestSellingCache.products });
+    }
+    const [hiddenSellerIds, sold] = await Promise.all([
       getHiddenSellerIds(),
       SubOrder.aggregate([
         { $match: { status: "delivered" } },
@@ -342,7 +346,8 @@ const getBestSellingProducts = async (req, res) => {
     const ids = sold.map((item) => item._id);
     if (!ids.length) {
       res.set("Cache-Control", "public, max-age=30, s-maxage=120, stale-while-revalidate=300");
-      bestSellingCache = { products: [], expiresAt: Date.now() + 60_000 };\n      return res.status(200).json({ products: [] });
+      bestSellingCache = { products: [], expiresAt: Date.now() + 60_000 };
+      return res.status(200).json({ products: [] });
     }
     const found = await Product.find({
       _id: { $in: ids }, reviewStatus: "approved", totalStock: { $gt: 0 },
@@ -350,8 +355,10 @@ const getBestSellingProducts = async (req, res) => {
     }).populate("category", "name slug").lean();
     const byId = new Map(found.map((item) => [String(item._id), item]));
     const ordered = sold.map((item) => byId.get(String(item._id))).filter(Boolean).slice(0, 8);
+    const products = await attachStores(ordered);
+    bestSellingCache = { products, expiresAt: Date.now() + 60_000 };
     res.set("Cache-Control", "public, max-age=30, s-maxage=120, stale-while-revalidate=300");
-    return res.status(200).json({ products: await attachStores(ordered) });
+    return res.status(200).json({ products });
   } catch (err) {
     console.error("getBestSellingProducts:", err);
     return res.status(500).json({ message: "Server Error" });
