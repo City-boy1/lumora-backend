@@ -1,6 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const Dispute = require("../models/dispute");
+const SubOrder = require("../models/subOrder");
 
 test("dispute schema supports a durable in-progress refund state", () => {
   const statuses = Dispute.schema.path("status").enumValues;
@@ -17,4 +18,8 @@ test("only one active or resolving dispute can exist per seller sub-order", () =
   assert.deepEqual(activeIndex[1].partialFilterExpression, {
     status: { $in: ["open", "resolving_refund"] },
   });
+});
+
+test("seller sub-orders default to an unlocked dispute state", () => {
+  assert.equal(SubOrder.schema.path("disputeLock").defaultValue, false);
 });
