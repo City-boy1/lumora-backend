@@ -1,5 +1,123 @@
-[stdout cut: the last 4000 of 9481 bytes]
-ket limit on /api/auth: every signed-in user calls /api/auth/refresh every few minutes.
+require("dotenv").config();
+
+const express = require("express");
+const cookieParser = require("cookie-parser");
+const cors = require("cors");
+const helmet = require("helmet");
+const { rateLimit } = require("express-rate-limit");
+const multer = require("multer");
+const path = require("path");
+const mongoose = require("mongoose");
+
+const Auth = require("./routes/auth");
+const Product = require("./routes/product");
+const Category = require("./routes/category");
+const Notification = require("./routes/notification");
+const Orders = require("./routes/orders");
+const SellerOrders = require("./routes/sellerOrders");
+const Cart = require("./routes/cart");
+const Wishlist = require("./routes/wishlist");
+const Settings = require("./routes/settings");
+const User = require("./routes/user");
+const Dashboard = require("./routes/dashboard");
+const Admin = require("./routes/admin");
+const Sellers = require("./routes/sellers");
+const Stores = require("./routes/stores");
+const ConnectDB = require("./config/dbConfig");
+const sanitizeInput = require("./middleware/sanitizeInput");
+const { paystackWebhook, transferApproval } = require("./controllers/paymentController");
+const { checkStorageEnv } = require("./services/storage");
+
+const app = express();
+const isProd = process.env.NODE_ENV === "production";
+
+// ---------- Startup checks: refuse to run with a broken setup ----------
+function checkEnv() {
+  const fatal = [];
+  const access = process.env.ACCESS_TOKEN_SECRET || "";
+  const refresh = process.env.REFRESH_TOKEN_SECRET || "";
+
+  if (!access) fatal.push("ACCESS_TOKEN_SECRET is missing");
+  if (!refresh) fatal.push("REFRESH_TOKEN_SECRET is missing");
+  if (access && access === refresh) fatal.push("ACCESS_TOKEN_SECRET and REFRESH_TOKEN_SECRET must be different");
+
+  if (isProd) {
+    if (access && access.length < 32) fatal.push("ACCESS_TOKEN_SECRET must be at least 32 characters");
+    if (refresh && refresh.length < 32) fatal.push("REFRESH_TOKEN_SECRET must be at least 32 characters");
+    if (!process.env.CLIENT_ORIGIN) fatal.push("CLIENT_ORIGIN is required in production (your website address)");
+    if (!process.env.CLIENT_URL) fatal.push("CLIENT_URL is required in production (used in password reset links)");
+  } else {
+    if (access && access.length < 32) console.warn("Warning: ACCESS_TOKEN_SECRET is shorter than 32 characters.");
+    if (refresh && refresh.length < 32) console.warn("Warning: REFRESH_TOKEN_SECRET is shorter than 32 characters.");
+  }
+
+  if (fatal.length) {
+    console.error("Cannot start:\n - " + fatal.join("\n - "));
+    process.exit(1);
+  }
+}
+
+// ---------- Behind a host or proxy ----------
+// Set TRUST_PROXY to the number of proxies in front of the app (1 for most hosts,
+// 2 if you also use Cloudflare). Without this every user looks like one IP address.
+const proxyHops = Number(process.env.TRUST_PROXY ?? (isProd ? 1 : 0));
+if (Number.isInteger(proxyHops) && proxyHops > 0) app.set("trust proxy", proxyHops);
+
+// Health check for the host. Placed before everything else so it is never rate limited.
+app.get("/healthz", (req, res) => {
+  const up = mongoose.connection.readyState === 1;
+  res.status(up ? 200 : 503).json({ ok: up });
+});
+
+// Secure headers. The frontend (another origin) shows images from /uploads,
+// so cross-origin loading of those files must stay allowed.
+app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } }));
+
+// CORS: CLIENT_ORIGIN can hold one address or several separated by commas.
+// Requests with no Origin header (server to server, such as a payment webhook) are allowed through;
+// browsers always send one.
+const allowedOrigins = (process.env.CLIENT_ORIGIN || "http://localhost:5173")
+  .split(",")
+  .map((s) => s.trim().replace(/\/+$/, ""))
+  .filter(Boolean);
+
+app.use(
+  cors({
+    origin(origin, callback) {
+      if (!origin || allowedOrigins.includes(origin)) return callback(null, true);
+      return callback(null, false);
+    },
+    credentials: true,
+  })
+);
+
+// Paystack signature validation requires the untouched request bytes.
+// Financial and account API responses must never be cached by browsers or shared proxies.\napp.use("/api", (req, res, next) => {\n  res.set("Cache-Control", "no-store, private, max-age=0");\n  res.set("Pragma", "no-cache");\n  res.set("Expires", "0");\n  next();\n});\n\napp.post("/api/payments/paystack/webhook", express.raw({ type: "application/json", limit: "100kb" }), paystackWebhook);
+
+app.use(express.json({ limit: "100kb" })); // explicit cap on JSON bodies
+const transferApprovalToken = String(process.env.PAYSTACK_TRANSFER_APPROVAL_TOKEN || "").trim();
+if (transferApprovalToken.length >= 32 && /^[A-Za-z0-9_-]+$/.test(transferApprovalToken)) {
+  app.post(`/api/payments/paystack/transfer-approval/${encodeURIComponent(transferApprovalToken)}`, transferApproval);
+}
+app.use(cookieParser());
+
+app.use("/uploads", express.static(path.join(__dirname, "uploads"), { maxAge: "365d", immutable: true, etag: true, lastModified: true }));
+
+// Flood guard for the whole API (per IP). Generous on purpose: many phones share one IP on
+// mobile networks. Real DDoS protection belongs at the host or CDN (e.g. Cloudflare).
+app.use(
+  "/api",
+  rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 3000,
+    standardHeaders: "draft-7",
+    legacyHeaders: false,
+    message: { message: "Too many requests. Please slow down." },
+  })
+);
+
+// Login and sign-up have their own tight limits inside routes/auth.js. There is deliberately NO
+// blanket limit on /api/auth: every signed-in user calls /api/auth/refresh every few minutes.
 
 // Rejects {"$ne":...}-style keys and prototype pollution in body, query and params.
 app.use("/api", sanitizeInput);
