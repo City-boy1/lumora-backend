@@ -72,7 +72,10 @@ async function refundSellerAllocation(subOrderId, { actorId = null, actorRole = 
       claimed = await ShopOrder.findOneAndUpdate({
         _id: order._id, "payment.status": "paid", "payment.reference": order.payment.reference,
         refunds: { $not: { $elemMatch: { status: { $in: ACTIVE }, "sellerAllocations.subOrder": sub._id } } },
-        $expr: { $lte: [{ $add: [{ $ifNull: ["$payment.refundedAmount", 0] }, { $ifNull: ["$payment.refundReservedAmount", 0] }, amount] }, "$grandTotal"] },
+        $expr: { $lte: [
+          { $add: [{ $ifNull: ["$payment.refundedAmount", 0] }, { $ifNull: ["$payment.refundReservedAmount", 0] }, amount] },
+          { $add: ["$itemsTotal", { $ifNull: ["$deliveryFee", 0] }] },
+        ] },
       }, {
         $inc: { "payment.refundReservedAmount": amount },
         $set: { "payment.refundStatus": "processing" },
