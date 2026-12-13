@@ -265,7 +265,7 @@ async function finalizeSellerPayout(subOrderId, otp) {
 }
 
 async function reconcileSellerPayout(subOrderId) {
-  const sub = await SubOrder.findById(subOrderId).select("payoutTransferReference payoutTransferStatus payoutStatus seller order sellerAmount refundedSellerAmount refundStatus").lean();
+  const sub = await SubOrder.findById(subOrderId).select("payoutTransferReference payoutTransferStatus payoutStatus seller order sellerAmount refundedSellerAmount refundStatus disputeLock").lean();
   if (!sub?.payoutTransferReference) return { reconciled: false, reason: "No transfer reference exists." };
   if (["success", "test_success", "failed"].includes(sub.payoutTransferStatus)) {
     return { reconciled: true, status: sub.payoutTransferStatus };
