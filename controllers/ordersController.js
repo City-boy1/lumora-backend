@@ -11,6 +11,7 @@ const { notifyDisputeOpened } = require("../utils/disputeNotify");
 const { saveDisputePhotos, deleteDisputePhotos } = require("../middleware/uploadDisputePhotos");
 const { getHiddenSellerIds } = require("../utils/visibility");
 const { startPayment, createReference } = require("../services/paymentService");
+const { calculateBuyerProcessingFee } = require("../services/paystackFee");
 const { notifyCancelled } = require("../utils/orderNotify");
 const { notifyLowStock } = require("../utils/stockNotify");
 const { HttpError, asyncHandler } = require("../utils/validate");
@@ -139,6 +140,9 @@ function shapeOrder(o, subs) {
       status: o.payment.status,
       reference: o.payment.reference,
       amount: o.payment.amount,
+      baseAmount: Number(o.payment.baseAmount || (Number(o.itemsTotal || 0) + Number(o.deliveryFee || 0))),
+      processingFee: Number(o.payment.processingFee || 0),
+      processingFeeRateBps: Number(o.payment.processingFeeRateBps || 0),
       currency: o.payment.currency,
       paidAt: o.payment.paidAt,
       channel: o.payment.channel,
@@ -289,7 +293,10 @@ exports.createOrder = asyncHandler(async (req, res) => {
   const groupList = [...groups.values()];
   const itemsTotal = money(groupList.reduce((s, g) => s + g.items.reduce((t, i) => t + i.lineTotal, 0), 0));
   const deliveryFee = 0; // no delivery pricing yet; checkout says "confirmed on order"
-  const grandTotal = money(itemsTotal + deliveryFee);
+  const baseTotal = money(itemsTotal + deliveryFee);
+  const checkoutPricing = calculateBuyerProcessingFee(baseTotal);
+  const processingFee = checkoutPricing.processingFee;
+  const grandTotal = checkoutPricing.totalAmount;
 
   // 5. Reserve stock atomically, line by line
   const reserved = [];
@@ -332,6 +339,9 @@ exports.createOrder = asyncHandler(async (req, res) => {
       authorizationUrl: "",
       accessCode: "",
       amount: grandTotal,
+      baseAmount: baseTotal,
+      processingFee,
+      processingFeeRateBps: checkoutPricing.rateBps,
       currency: "GHS",
       initializationStatus: "not_started",
     };
