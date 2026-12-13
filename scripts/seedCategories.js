@@ -137,7 +137,13 @@ function flattenChildren(nodes, result = []) {
   try {
     await ConnectDB();
     await mongoose.connection.asPromise();
-    for (let i = 0; i < catalog.length; i += 1) {\n      const department = await upsertNode(catalog[i], null, i + 1);\n      const children = flattenChildren(catalog[i].children || []);\n      for (let j = 0; j < children.length; j += 1) {\n        await upsertNode(children[j], department._id, j + 1);\n      }\n    }
+    for (let i = 0; i < catalog.length; i += 1) {
+      const department = await upsertNode(catalog[i], null, i + 1);
+      const children = flattenChildren(catalog[i].children || []);
+      for (let j = 0; j < children.length; j += 1) {
+        await upsertNode(children[j], department._id, j + 1);
+      }
+    }
     console.log("Global Lumora category catalog seeded successfully.");
   } catch (error) {
     console.error("Category seed failed:", error);
