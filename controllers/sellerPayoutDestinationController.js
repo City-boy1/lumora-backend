@@ -2,6 +2,7 @@ const SellerPayoutDestination = require("../models/sellerPayoutDestination");
 const { encrypt, decrypt } = require("../services/payoutDestinationCrypto");
 const { logAudit } = require("../utils/audit");
 const { listPayoutProviders, createTransferRecipient } = require("../services/paymentService");
+const { PAYOUT_MODES, getPayoutMode } = require("../services/payoutMode");
 
 const clean = (value, max = 100) => typeof value === "string" ? value.trim().slice(0, max) : "";
 const PAYOUT_EDIT_LOCK_MS = 7 * 24 * 60 * 60 * 1000;
@@ -95,17 +96,19 @@ exports.saveMyPayoutDestination = async (req, res) => {
   if (method === "bank" && !/^\d{6,20}$/.test(accountNumber)) return res.status(400).json({ message: "Enter a valid bank account number." });
   if (method === "mobile_money" && !/^(?:0\d{9}|\+?233\d{9})$/.test(accountNumber)) return res.status(400).json({ message: "Enter a valid Ghana Mobile Money number (e.g. 0241234567 or +233241234567)." });
 
-  let recipient;
-  try {
-    recipient = await createTransferRecipient({
-      type: method === "mobile_money" ? "mobile_money" : "ghipss",
-      name: accountName,
-      accountNumber: method === "mobile_money" ? (accountNumber.startsWith("+233") ? accountNumber.slice(1) : accountNumber.startsWith("0") ? "233" + accountNumber.slice(1) : accountNumber) : accountNumber,
-      bankCode: providerCode,
-      metadata: { sellerId: String(req.user.id), payoutMethod: method, providerName },
-    });
-  } catch (error) {
-    return res.status(502).json({ message: "Paystack could not register this payout destination. Check the account details and try again. Your existing payout details have not been changed." });
+  let recipient = null;
+  if (getPayoutMode() === PAYOUT_MODES.REGISTERED_AUTO) {
+    try {
+      recipient = await createTransferRecipient({
+        type: method === "mobile_money" ? "mobile_money" : "ghipss",
+        name: accountName,
+        accountNumber: method === "mobile_money" ? (accountNumber.startsWith("+233") ? accountNumber.slice(1) : accountNumber.startsWith("0") ? "233" + accountNumber.slice(1) : accountNumber) : accountNumber,
+        bankCode: providerCode,
+        metadata: { sellerId: String(req.user.id), payoutMethod: method, providerName },
+      });
+    } catch (error) {
+      return res.status(502).json({ message: "Paystack could not register this payout destination. Registered-auto payouts require an active Paystack Transfers account. Your existing payout details have not been changed." });
+    }
   }
 
   const now = new Date();
@@ -122,9 +125,9 @@ exports.saveMyPayoutDestination = async (req, res) => {
     updatedBySellerAt: now,
     // Clear obsolete provider-verification state. Payout details are seller-confirmed,
     // not verified through Paystack or manually approved by an admin.
-    recipientRegistrationStatus: "created",
-    paystackRecipientCode: recipient.recipientCode,
-    paystackRecipientId: recipient.recipientId || "",
+    recipientRegistrationStatus: recipient ? "created" : "not_started",
+    paystackRecipientCode: recipient?.recipientCode || "",
+    paystackRecipientId: recipient?.recipientId || "",
     ownershipMatchStatus: "matched",
     manualReviewStatus: "approved",
     verificationMethod: "seller_phone_otp",
