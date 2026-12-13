@@ -55,12 +55,6 @@ async function cancelSubOrder({ filter, role, actorId, reason, sellerFault = fal
           { $set: { "payment.status": "cancelled" } },
           { session }
         );
-      } else if (order?.payment?.status === "paid") {
-        await ShopOrder.updateOne(
-          { _id: sub.order, "payment.status": "paid" },
-          { $set: { "payment.refundStatus": "pending_review" } },
-          { session }
-        );
       }
 
       cancelled = sub;
@@ -69,6 +63,15 @@ async function cancelSubOrder({ filter, role, actorId, reason, sellerFault = fal
     await session.endSession();
   }
 
+  if (cancelled) {
+    try {
+      const { refundCancelledSellerOrder } = require("./sellerOrderRefundService");
+      await refundCancelledSellerOrder(cancelled._id, { actorId, actorRole: role, reason });
+    } catch (error) {
+      console.error("automatic cancellation refund failed:", error.message);
+      await SubOrder.updateOne({ _id: cancelled._id, status: "cancelled" }, { $set: { refundStatus: "needs_attention" } });
+    }
+  }
   return cancelled;
 }
 
