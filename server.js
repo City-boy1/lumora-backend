@@ -25,7 +25,7 @@ const Sellers = require("./routes/sellers");
 const Stores = require("./routes/stores");
 const ConnectDB = require("./config/dbConfig");
 const sanitizeInput = require("./middleware/sanitizeInput");
-const { paystackWebhook } = require("./controllers/paymentController");
+const { paystackWebhook, transferApproval } = require("./controllers/paymentController");
 const { checkStorageEnv } = require("./services/storage");
 
 const app = express();
@@ -95,6 +95,10 @@ app.use(
 app.post("/api/payments/paystack/webhook", express.raw({ type: "application/json", limit: "100kb" }), paystackWebhook);
 
 app.use(express.json({ limit: "100kb" })); // explicit cap on JSON bodies
+const transferApprovalToken = String(process.env.PAYSTACK_TRANSFER_APPROVAL_TOKEN || "").trim();
+if (transferApprovalToken) {
+  app.post(`/api/payments/paystack/transfer-approval/${encodeURIComponent(transferApprovalToken)}`, transferApproval);
+}
 app.use(cookieParser());
 
 app.use("/uploads", express.static(path.join(__dirname, "uploads")));
