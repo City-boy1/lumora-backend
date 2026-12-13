@@ -7,7 +7,7 @@ const { initiateSellerTransfer, verifySellerTransfer } = require("./paymentServi
 
 const ENABLED = () => {
   const key = process.env.PAYSTACK_SECRET_KEY || "";
-  const mode = process.env.PAYSTACK_AUTOMATED_PAYOUTS_MODE;
+  const mode = process.env.PAYSTACK_AUTOMATED_PAYOUTS_MODE || (key.startsWith("sk_test_") ? "test" : "live");
   if (mode === "test" && key.startsWith("sk_test_")) return true;
   if (mode === "live" && key.startsWith("sk_live_") && process.env.PAYSTACK_BUSINESS_REGISTERED === "true") return true;
   return false;
