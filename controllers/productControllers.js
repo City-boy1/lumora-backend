@@ -1,10 +1,10 @@
-const fs = require("fs");
-const path = require("path");
+const crypto = require("crypto");
 const mongoose = require("mongoose");
 const Product = require("../models/product");
 const Category = require("../models/category");
 const UserSettings = require("../models/settings")
 const { notifyProductSubmitted } = require("../utils/productNotify");
+const { saveFile, deleteFile } = require("../services/storage");
 const Store = require("../models/store");
 const { attachStores } = require("../utils/storeInfo");
 
@@ -20,7 +20,6 @@ const getHiddenSellerIds = async () => {
 };
 
 const isValidObjectId = (id) => mongoose.Types.ObjectId.isValid(id);
-const PROJECT_ROOT = path.join(__dirname, "..");
 
 const getUserId = (req) => {
   const u = req.user;
@@ -37,19 +36,16 @@ const hasConfirmedSellerPayoutDestination = async (sellerId) => {
     .lean();
   return !!destination && destination.status === "confirmed" && !!destination.sellerConfirmedAt;
 };
-const UPLOADS_DIR = path.join(PROJECT_ROOT, "uploads") + path.sep;
-
-const removeImageFile = (imgUrl) => {
-  if (!imgUrl || typeof imgUrl !== "string" || !imgUrl.startsWith("/uploads/")) return;
-  // Resolve first and refuse anything that escapes /uploads (e.g. "/uploads/../server.js").
-  const full = path.resolve(PROJECT_ROOT, "." + imgUrl);
-  if (!full.startsWith(UPLOADS_DIR)) return;
-  fs.unlink(full, () => {});
+const removeImageFile = async (imgUrl) => {
+  if (imgUrl) await deleteFile(imgUrl);
 };
 
-// Respond with an error and delete any image multer just saved.
+// Respond with an error and clean up a newly stored image if validation/save failed.
 const fail = (req, res, status, message) => {
-  if (req.file) removeImageFile(`/uploads/products/${req.file.filename}`);
+  if (req.uploadedImageUrl) {
+    void removeImageFile(req.uploadedImageUrl);
+    req.uploadedImageUrl = null;
+  }
   return res.status(status).json({ message });
 };
 
@@ -307,19 +303,22 @@ const createProduct = async (req, res) => {
     const { variants, error } = parseVariants(req.body.variants);
     if (error) return fail(req, res, 400, error);
 
+    const imgUrl = await saveFile({ folder: "products", name: crypto.randomBytes(16).toString("hex"), buffer: req.file.buffer, type: req.file.imageType });
+    req.uploadedImageUrl = imgUrl;
     const product = await Product.create({
       title: title.trim(),
       description: description.trim(),
-      imgUrl: `/uploads/products/${req.file.filename}`,
+      imgUrl,
       category: categoryExists._id,
       variants,
       createdBy: userId,
       reviewStatus: "pending",
     });
 
+    req.uploadedImageUrl = null;
     await product.populate("category", "name slug");
 
-        await notifyProductSubmitted({ product });
+    await notifyProductSubmitted({ product });
 
     return res.status(201).json({
       message: "Product submitted successfully and is awaiting approval",
@@ -377,7 +376,11 @@ const updateProduct = async (req, res) => {
     if (description !== undefined) product.description = description.trim();
     if (categoryId) product.category = categoryId;
     if (variants) product.variants = variants;
-    if (req.file) product.imgUrl = `/uploads/products/${req.file.filename}`;
+    if (req.file) {
+      const newImageUrl = await saveFile({ folder: "products", name: crypto.randomBytes(16).toString("hex"), buffer: req.file.buffer, type: req.file.imageType });
+      req.uploadedImageUrl = newImageUrl;
+      product.imgUrl = newImageUrl;
+    }
 
     const wasPending = product.reviewStatus === "pending"; 
 
@@ -387,7 +390,8 @@ const updateProduct = async (req, res) => {
     product.reviewedAt = null;
 
     await product.save();
-    if (req.file && oldImage) removeImageFile(oldImage);
+    req.uploadedImageUrl = null;
+    if (req.file && oldImage) await removeImageFile(oldImage);
 
     const payoutSetupRequired = req.user?.role === "seller" && !(await hasConfirmedSellerPayoutDestination(getUserId(req)));
     await product.populate("category", "name slug");
@@ -414,7 +418,7 @@ const deleteProduct = async (req, res) => {
 
     const image = product.imgUrl;
     await product.deleteOne();
-    removeImageFile(image);
+    await removeImageFile(image);
 
     return res.status(200).json({ message: "Product deleted successfully" });
   } catch (err) {
