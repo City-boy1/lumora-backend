@@ -16,7 +16,7 @@ const {
 const { listSellers, suspendSeller, reinstateSeller } = require("../controllers/sellerAdminController");
 const { listDisputes, resolveDispute } = require("../controllers/adminDisputesController");
 const { listAudit } = require("../controllers/auditController");
-const { listPaymentOversight, getPaymentDetail, listSellerPayouts, recordSellerPayoutPaid, initiateOrderRefund, retryOrderRefund, listRefundBanks } = require("../controllers/adminPaymentsController");
+const { listPaymentOversight, getPaymentDetail, listSellerPayouts, recordSellerPayoutPaid, verifyAndRecordSellerPayout, initiateOrderRefund, retryOrderRefund, reconcileOrderRefund, listRefundBanks } = require("../controllers/adminPaymentsController");
 const { listSellerOpenOrders, adminCancelSubOrder } = require("../controllers/adminOrdersController");
 const { listDeletionRequests, resolveDeletionRequest } = require("../controllers/adminDeletionsController");
 const { listUsers, getUserDetail } = require("../controllers/adminUsersController");
@@ -84,9 +84,11 @@ router.get("/payments", listPaymentOversight);
 router.get("/payments/:id", getPaymentDetail);
 router.get("/refund-banks", listRefundBanks);
 router.post("/orders/:id/refunds", disputeWriteLimiter, initiateOrderRefund);
+router.post("/orders/:id/refunds/:refundReference/reconcile", disputeWriteLimiter, reconcileOrderRefund);
 router.post("/orders/:id/refunds/:refundReference/retry", disputeWriteLimiter, retryOrderRefund);
 router.get("/payouts", listSellerPayouts);
 router.patch("/sub-orders/:id/payout/paid", disputeWriteLimiter, recordSellerPayoutPaid);
+router.post("/sub-orders/:id/payout/verify", disputeWriteLimiter, verifyAndRecordSellerPayout);
 
 router.get("/audit", listAudit);
 
