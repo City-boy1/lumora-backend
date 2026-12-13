@@ -597,7 +597,7 @@ exports.confirmReceived = asyncHandler(async (req, res) => {
   }
   const remainingSellerNet = Math.max(0, Number(sub.sellerAmount || 0) - Number(sub.refundedSellerAmount || 0));
   const payoutCanBecomeEligible = order.payment?.status === "paid" && sub.status === "delivered" &&
-    !activeRefundForThisSeller && remainingSellerNet > 0;
+    !activeRefundForThisSeller && !["processing", "needs_attention", "failed"].includes(sub.refundStatus) && remainingSellerNet > 0;
   const wasAlreadyHeld = sub.payoutStatus === "held";
   // A previously held allocation may be released after its dispute is resolved
   // and its refund is terminal. Do not release the temporary hold that exists
