@@ -1,4 +1,5 @@
 const crypto = require("crypto");
+const mongoose = require("mongoose");
 const ShopOrder = require("../models/shopOrder");
 const SubOrder = require("../models/subOrder");
 const Dispute = require("../models/dispute");
@@ -53,25 +54,41 @@ async function refundSellerAllocation(subOrderId, { actorId = null, actorRole = 
     initiatedBy: actorId, initiatedByRole: actorRole, initiatedAt: new Date(), updatedAt: new Date(),
   };
 
-  const claimed = await ShopOrder.findOneAndUpdate({
-    _id: order._id, "payment.status": "paid", "payment.reference": order.payment.reference,
-    refunds: { $not: { $elemMatch: { status: { $in: ACTIVE }, "sellerAllocations.subOrder": sub._id } } },
-    $expr: { $lte: [{ $add: [{ $ifNull: ["$payment.refundedAmount", 0] }, { $ifNull: ["$payment.refundReservedAmount", 0] }, amount] }, "$grandTotal"] },
-  }, {
-    $inc: { "payment.refundReservedAmount": amount },
-    $set: { "payment.refundStatus": "processing" },
-    $push: { refunds: record },
-  }, { new: true });
-
+  let claimed = null;
+  let claimError = null;
+  const session = await mongoose.startSession();
+  try {
+    await session.withTransaction(async () => {
+      const claimedSub = await SubOrder.findOneAndUpdate({
+        _id: sub._id, status: sub.status, payoutStatus: { $nin: ["queued", "paid"] },
+        payoutTransferReference: "", payoutTransferStatus: "not_started",
+        refundStatus: { $in: ["none", "failed"] },
+      }, { $set: { refundStatus: "processing", refundReference: reference, refundAmount: amount, payoutStatus: "held" } }, { new: true, session });
+      if (!claimedSub) throw new Error("SELLER_FINANCIAL_LOCKED");
+      claimed = await ShopOrder.findOneAndUpdate({
+        _id: order._id, "payment.status": "paid", "payment.reference": order.payment.reference,
+        refunds: { $not: { $elemMatch: { status: { $in: ACTIVE }, "sellerAllocations.subOrder": sub._id } } },
+        $expr: { $lte: [{ $add: [{ $ifNull: ["$payment.refundedAmount", 0] }, { $ifNull: ["$payment.refundReservedAmount", 0] }, amount] }, "$grandTotal"] },
+      }, {
+        $inc: { "payment.refundReservedAmount": amount },
+        $set: { "payment.refundStatus": "processing" },
+        $push: { refunds: record },
+      }, { new: true, session });
+      if (!claimed) throw new Error("REFUND_BALANCE_CHANGED");
+    });
+  } catch (error) {
+    claimError = error;
+  } finally {
+    await session.endSession();
+  }
   if (!claimed) {
+    if (claimError?.message === "SELLER_FINANCIAL_LOCKED") return { skipped: true, reason: "This seller order already has a payout or refund action in progress." };
     const latest = await ShopOrder.findById(order._id).lean();
     const duplicate = (latest?.refunds || []).find((refund) => ACTIVE.includes(refund.status) &&
       (refund.sellerAllocations || []).some((allocation) => String(allocation.subOrder) === String(sub._id)));
     if (duplicate) return { existing: true, reference: duplicate.reference, status: duplicate.status };
     return { skipped: true, reason: "Refund balance changed concurrently; no duplicate refund was sent." };
   }
-
-  await SubOrder.updateOne({ _id: sub._id, status: "cancelled" }, { $set: { refundStatus: "processing", refundReference: reference, refundAmount: amount, payoutStatus: "held" } });
   try {
     const response = await createRefund({
       transaction: String(order.payment.gatewayTransactionId || order.payment.reference),
