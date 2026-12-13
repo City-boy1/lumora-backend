@@ -5,16 +5,9 @@ const Dispute = require("../models/dispute");
 const SellerPayoutDestination = require("../models/sellerPayoutDestination");
 const { initiateSellerTransfer, finalizeSellerTransfer, verifySellerTransfer, fetchTransferRecipient } = require("./paymentService");
 
-const isTestMode = () => (process.env.PAYSTACK_AUTOMATED_PAYOUTS_MODE || ((process.env.PAYSTACK_SECRET_KEY || "").startsWith("sk_test_") ? "test" : "live")) === "test";
-
-const ENABLED = () => {
-  if (process.env.PAYSTACK_AUTOMATED_PAYOUTS_ENABLED !== "true") return false;
-  const key = process.env.PAYSTACK_SECRET_KEY || "";
-  const mode = process.env.PAYSTACK_AUTOMATED_PAYOUTS_MODE || (key.startsWith("sk_test_") ? "test" : "live");
-  if (mode === "test" && key.startsWith("sk_test_")) return true;
-  if (mode === "live" && key.startsWith("sk_live_") && process.env.PAYSTACK_BUSINESS_REGISTERED === "true") return true;
-  return false;
-};
+const { PAYOUT_MODES, getPayoutMode } = require("./payoutMode");
+const isTestMode = () => (process.env.PAYSTACK_SECRET_KEY || "").startsWith("sk_test_");
+const ENABLED = () => getPayoutMode() === PAYOUT_MODES.REGISTERED_AUTO && /^sk_(test|live)_/.test(process.env.PAYSTACK_SECRET_KEY || "");
 
 function minorUnits(amount) {
   const value = Math.round(Number(amount) * 100);
@@ -69,7 +62,7 @@ async function eligibleSnapshot(subOrderId) {
 // Initiate once. An ambiguous API result is never blindly retried: the stable
 // reference is persisted first and must be reconciled with Paystack.
 async function initiateEligibleSellerPayout(subOrderId) {
-  if (!ENABLED()) return { skipped: true, reason: "Automated payouts are disabled by configuration." };
+  if (!ENABLED()) return { skipped: true, reason: "Paystack automatic transfers require PAYOUT_MODE=REGISTERED_AUTO and a valid Paystack key." };
   const snapshot = await eligibleSnapshot(subOrderId);
   if (!snapshot) return { skipped: true, reason: "Payout is not eligible or the seller destination is not approved." };
 
@@ -337,4 +330,14 @@ async function reconcileSellerPayoutByReference(reference) {
   return reconcileSellerPayout(sub._id);
 }
 
-module.exports = { initiateEligibleSellerPayout, retryFailedSellerPayout, finalizeSellerPayout, reconcileSellerPayout, reconcileSellerPayoutByReference };
+async function executeSellerPayout({ orderId, subOrderId }) {
+  const mode = getPayoutMode();
+  if (!subOrderId) return { skipped: true, reason: "A seller sub-order ID is required because one marketplace order can contain multiple sellers." };
+  if (orderId) {
+    const sub = await SubOrder.findById(subOrderId).select("order").lean();
+    if (!sub || String(sub.order) !== String(orderId)) return { skipped: true, reason: "The seller sub-order does not belong to this marketplace order." };
+  }
+  if (mode === PAYOUT_MODES.STARTER_PIN) return { manualRequired: true, mode, reason: "Paystack Starter businesses cannot use Transfers. Send the seller payment from your approved MoMo or bank channel, then record its transaction reference in the admin dashboard." };
+  return initiateEligibleSellerPayout(subOrderId);
+}
+module.exports = { executeSellerPayout, initiateEligibleSellerPayout, retryFailedSellerPayout, finalizeSellerPayout, reconcileSellerPayout, reconcileSellerPayoutByReference };
