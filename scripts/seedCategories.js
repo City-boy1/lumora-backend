@@ -44,11 +44,9 @@ const catalog = [
   { name: "Phones & Electronics", slug: "phones-electronics", children: [
     { name: "Mobile Phones", slug: "mobile-phones", attrs: [attr("storage","Storage",["32GB","64GB","128GB","256GB","512GB","1TB"]),attr("color","Color",[],false)] },
     { name: "Tablets", slug: "tablets", attrs: [attr("storage","Storage",["32GB","64GB","128GB","256GB","512GB","1TB"]),attr("connectivity","Connectivity",["Wi-Fi","Wi-Fi + Cellular"],false)] },
-    { name: "Phone Accessories", slug: "phone-accessories", children: [
-      { name: "Cases & Covers", slug: "phone-cases", attrs: [attr("model","Compatible model",[],false),attr("color","Color",[],false)] },
-      { name: "Chargers & Cables", slug: "chargers-cables", attrs: [attr("connector","Connector",["USB-C","Lightning","Micro USB"],false)] },
-      { name: "Power Banks", slug: "power-banks", attrs: [attr("capacity","Capacity",["5000mAh","10000mAh","20000mAh","30000mAh"],false)] }
-    ]},
+    { name: "Phone Cases & Covers", slug: "phone-cases", attrs: [attr("model","Compatible model",[],false),attr("color","Color",[],false)] },
+    { name: "Chargers & Cables", slug: "chargers-cables", attrs: [attr("connector","Connector",["USB-C","Lightning","Micro USB"],false)] },
+    { name: "Power Banks", slug: "power-banks", attrs: [attr("capacity","Capacity",["5000mAh","10000mAh","20000mAh","30000mAh"],false)] },
     { name: "Audio & Headphones", slug: "audio-headphones", attrs: [attr("type","Type",["Wired","Wireless","Over-ear","In-ear"],false),attr("color","Color",[],false)] },
     { name: "Cameras", slug: "cameras", attrs: [attr("type","Camera type",["DSLR","Mirrorless","Compact","Action"],false)] },
     { name: "Televisions", slug: "televisions", attrs: [attr("screen_size","Screen size",["32 inch","40 inch","43 inch","50 inch","55 inch","65 inch","75 inch"]),attr("resolution","Resolution",["HD","Full HD","4K","8K"],false)]}
