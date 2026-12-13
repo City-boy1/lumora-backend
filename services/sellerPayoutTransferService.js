@@ -83,7 +83,7 @@ async function initiateEligibleSellerPayout(subOrderId) {
     if (!configuredTest && responseDomain === "test") throw new Error("Paystack returned a test transfer while live mode was selected.");
     let next = ["success", "successful"].includes(status) ? "success"
       : ["failed", "reversed", "abandoned", "rejected", "blocked"].includes(status) ? "failed"
-      : ["otp", "received"].includes(status) ? "awaiting_approval" : "processing";
+      : status === "otp" ? "awaiting_approval" : "processing";
     if (next === "success") {
       const verified = await verifySellerTransfer(reference);
       const verifiedSuccess = ["success", "successful"].includes(String(verified?.status || "").toLowerCase());
