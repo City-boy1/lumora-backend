@@ -3,7 +3,7 @@ const ShopOrder = require("../models/shopOrder");
 const SubOrder = require("../models/subOrder");
 const Dispute = require("../models/dispute");
 const SellerPayoutDestination = require("../models/sellerPayoutDestination");
-const { initiateSellerTransfer, verifySellerTransfer } = require("./paymentService");
+const { initiateSellerTransfer, finalizeSellerTransfer, verifySellerTransfer } = require("./paymentService");
 
 const ENABLED = () => {
   const key = process.env.PAYSTACK_SECRET_KEY || "";
@@ -200,6 +200,34 @@ async function retryFailedSellerPayout(subOrderId) {
   }
 }
 
+async function finalizeSellerPayout(subOrderId, otp) {
+  const sub = await SubOrder.findById(subOrderId).select("payoutTransferReference payoutTransferProviderId payoutTransferStatus payoutStatus").lean();
+  if (!sub || sub.payoutTransferStatus !== "awaiting_approval" || !sub.payoutTransferProviderId) return { skipped: true, reason: "This payout is not waiting for an OTP approval." };
+  const result = await finalizeSellerTransfer({ transferCode: sub.payoutTransferProviderId, otp });
+  const status = String(result?.status || "").toLowerCase();
+  let next = ["success", "successful"].includes(status) ? "success" : ["failed", "reversed", "abandoned"].includes(status) ? "failed" : "processing";
+  if (next === "success") {
+    const verified = await verifySellerTransfer(sub.payoutTransferReference);
+    if (!["success", "successful"].includes(String(verified?.status || "").toLowerCase())) next = "processing";
+  }
+  const testMode = process.env.PAYSTACK_AUTOMATED_PAYOUTS_MODE === "test";
+  const updated = await SubOrder.findOneAndUpdate({ _id: subOrderId, payoutTransferReference: sub.payoutTransferReference, payoutTransferStatus: "awaiting_approval" }, {
+    $set: {
+      payoutTransferStatus: next === "success" && testMode ? "test_success" : next,
+      payoutStatus: next === "success" ? (testMode ? "test_completed" : "paid") : next === "failed" ? "eligible" : "queued",
+      ...(next === "success" && !testMode ? { payoutPaidAt: new Date() } : {}),
+      payoutTransferUpdatedAt: new Date(),
+      payoutTransferFailureReason: next === "failed" ? String(result?.reason || "Paystack transfer approval failed.").slice(0, 300) : "",
+    },
+  }, { new: true }).lean();
+  if (!updated) return { skipped: true, reason: "Payout status changed while the approval was being completed. Refresh and check the transfer." };
+  const { notifyFinance } = require("../utils/financeNotify");
+  if (updated.payoutTransferStatus === "success") await notifyFinance({ subOrderId, stage: "payout_success" });
+  else if (updated.payoutTransferStatus === "test_success") await notifyFinance({ subOrderId, stage: "payout_test_success" });
+  else if (next === "failed") await notifyFinance({ subOrderId, stage: "payout_failed", reason: result?.reason || "Approval failed." });
+  return { initiated: true, status: updated.payoutTransferStatus, reference: updated.payoutTransferReference };
+}
+
 async function reconcileSellerPayout(subOrderId) {
   const sub = await SubOrder.findById(subOrderId).select("payoutTransferReference payoutTransferStatus payoutStatus").lean();
   if (!sub?.payoutTransferReference) return { reconciled: false, reason: "No transfer reference exists." };
@@ -260,4 +288,4 @@ async function reconcileSellerPayoutByReference(reference) {
   return reconcileSellerPayout(sub._id);
 }
 
-module.exports = { initiateEligibleSellerPayout, retryFailedSellerPayout, reconcileSellerPayout, reconcileSellerPayoutByReference };
+module.exports = { initiateEligibleSellerPayout, retryFailedSellerPayout, finalizeSellerPayout, reconcileSellerPayout, reconcileSellerPayoutByReference };
