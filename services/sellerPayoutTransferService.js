@@ -5,6 +5,8 @@ const Dispute = require("../models/dispute");
 const SellerPayoutDestination = require("../models/sellerPayoutDestination");
 const { initiateSellerTransfer, finalizeSellerTransfer, verifySellerTransfer } = require("./paymentService");
 
+const isTestMode = () => (process.env.PAYSTACK_AUTOMATED_PAYOUTS_MODE || ((process.env.PAYSTACK_SECRET_KEY || "").startsWith("sk_test_") ? "test" : "live")) === "test";
+
 const ENABLED = () => {
   const key = process.env.PAYSTACK_SECRET_KEY || "";
   const mode = process.env.PAYSTACK_AUTOMATED_PAYOUTS_MODE || (key.startsWith("sk_test_") ? "test" : "live");
@@ -78,7 +80,7 @@ async function initiateEligibleSellerPayout(subOrderId) {
     });
     const status = String(result?.status || "").toLowerCase();
     const responseDomain = String(result?.domain || "").toLowerCase();
-    const configuredTest = process.env.PAYSTACK_AUTOMATED_PAYOUTS_MODE === "test";
+    const configuredTest = isTestMode();
     if (configuredTest && responseDomain && responseDomain !== "test") throw new Error("Paystack transfer response was not from the test domain.");
     if (!configuredTest && responseDomain === "test") throw new Error("Paystack returned a test transfer while live mode was selected.");
     let next = ["success", "successful"].includes(status) ? "success"
