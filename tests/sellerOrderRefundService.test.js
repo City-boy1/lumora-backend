@@ -43,8 +43,11 @@ function installMocks() {
     findById: (id) => query(String(id) === String(sellerA._id) ? sellerA : sellerB),
     find: () => query([sellerA, sellerB]),
     findOneAndUpdate: async (filter, update) => {
+      const lockMatches = filter.disputeLock === true
+        ? sellerA.disputeLock === true
+        : sellerA.disputeLock !== true;
       if (filter._id !== sellerA._id || ["queued", "paid"].includes(sellerA.payoutStatus) ||
-          sellerA.disputeLock !== true || !["not_started", "failed"].includes(sellerA.payoutTransferStatus) ||
+          !lockMatches || !["not_started", "failed"].includes(sellerA.payoutTransferStatus) ||
           !["none", "failed"].includes(sellerA.refundStatus)) return null;
       Object.assign(sellerA, update.$set);
       return sellerA;
