@@ -87,6 +87,7 @@ const subOrderSchema = new Schema(
 );
 
 subOrderSchema.index({ order: 1 });
+subOrderSchema.index({ status: 1, "items.product": 1 });
 subOrderSchema.index({ buyer: 1, createdAt: -1 });
 subOrderSchema.index({ seller: 1, status: 1, createdAt: -1 });
 subOrderSchema.index({ status: 1, createdAt: 1 }); // auto-cancel job
