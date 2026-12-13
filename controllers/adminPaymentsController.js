@@ -407,7 +407,8 @@ exports.listSellerPayouts = asyncHandler(async (req, res) => {
         store: row.store?.name || "Store",
         subtotal: row.subtotal || 0,
         platformFee: row.platformFee || 0,
-        sellerAmount: Math.max(0, Number(row.sellerAmount || 0) - Number(row.refundedSellerAmount || 0)),
+        sellerAmount: Math.max(0, Number(row.sellerAmount || 0) - Number(row.refundedSellerAmount || 0) - Number(row.sellerFeeDeduction || 0)),
+        sellerFeeDeduction: Number(row.sellerFeeDeduction || 0),
         originalSellerAmount: Number(row.sellerAmount || 0),
         refundedSellerAmount: Number(row.refundedSellerAmount || 0),
         refundedSubtotal: Number(row.refundedSubtotal || 0),
@@ -837,6 +838,7 @@ exports.applyRefundEvent = async (reference, status, providerData = {}) => {
                 refundedSubtotal: allocation.amount,
                 refundedSellerAmount: allocation.sellerAmount,
                 refundedPlatformFee: allocation.platformFee,
+                sellerFeeDeduction: Number(allocation.processingFeeDeduction || 0),
               },
               $set: { payoutStatus: "held", refundStatus: fullSellerRefund ? "refunded" : "none", refundReference: reference, refundAmount: Number(allocation.amount || 0) },
             },
@@ -847,7 +849,7 @@ exports.applyRefundEvent = async (reference, status, providerData = {}) => {
           }
         }
 
-        const remaining = Math.max(0, Number(updated.grandTotal) - Number(updated.payment?.refundedAmount || 0));
+        const remaining = Math.max(0, Number(updated.payment?.amount ?? updated.grandTotal) - Number(updated.payment?.refundedAmount || 0));
         const hasActive = updated.refunds.some((item) =>
           item.reference !== reference && ["pending", "processing", "needs_attention", "pending_review"].includes(item.status)
         );
@@ -907,7 +909,7 @@ exports.applyRefundEvent = async (reference, status, providerData = {}) => {
       await SubOrder.updateOne({ _id: allocation.subOrder, order: order._id }, { $set: { refundStatus: "failed", refundReference: reference, refundAmount: Number(allocation.amount || 0) } });
     }
     const active = updated.refunds.some((item) => ["pending", "processing", "needs_attention", "pending_review"].includes(item.status));
-    const remainingRefundable = Number(updated.grandTotal) - Number(updated.payment?.refundedAmount || 0);
+    const remainingRefundable = Number(updated.payment?.amount ?? updated.grandTotal) - Number(updated.payment?.refundedAmount || 0);
     await ShopOrder.updateOne(
       { _id: updated._id },
       { $set: { "payment.refundStatus": active ? "processing" : Number(updated.payment?.refundedAmount || 0) > 0 ? "partially_refunded" : "failed" } }
