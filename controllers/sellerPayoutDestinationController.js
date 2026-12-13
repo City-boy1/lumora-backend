@@ -78,7 +78,7 @@ exports.saveMyPayoutDestination = async (req, res) => {
 
   const existing = await SellerPayoutDestination.findOne({ seller: req.user.id })
     .select("+accountNumberEncrypted +accountNameEncrypted");
-  if (existing) {
+  if (existing && existing.recipientRegistrationStatus === "created" && existing.paystackRecipientCode) {
     const nextEditableAt = getNextEditableAt(existing);
     if (nextEditableAt && nextEditableAt.getTime() > Date.now()) {
       return res.status(429).json({
