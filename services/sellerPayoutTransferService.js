@@ -166,6 +166,17 @@ async function retryFailedSellerPayout(subOrderId) {
   if (!["failed", "reversed", "abandoned", "rejected", "blocked"].includes(providerStatus)) {
     return { skipped: true, reason: "Paystack has not confirmed that the previous transfer failed. No retry was sent." };
   }
+  const providerDomain = String(verified?.domain || "").toLowerCase();
+  if ((isTestMode() && providerDomain && providerDomain !== "test") || (!isTestMode() && providerDomain === "test")) {
+    return { skipped: true, reason: "The previous transfer belongs to a different Paystack mode. No retry was sent." };
+  }
+  const previousTransferMatches = await transferMatchesExpectedSeller(
+    { ...snapshot.sub, payoutTransferReference: previous.payoutTransferReference },
+    verified
+  );
+  if (!previousTransferMatches) {
+    return { skipped: true, reason: "The previous transfer recipient, amount, currency or seller account does not match. Manual review is required." };
+  }
   const claim = await SubOrder.findOneAndUpdate({
     _id: subOrderId,
     payoutStatus: "eligible",
