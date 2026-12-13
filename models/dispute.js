@@ -18,16 +18,20 @@ const disputeSchema = new Schema(
     images: [String],
     status: {
       type: String,
-      enum: ["open", "resolving_refund", "resolved_refund", "resolved_no_action", "closed"],
+      enum: ["open", "resolving_refund", "resolving_split", "resolved_refund", "resolved_split", "resolved_no_action", "closed"],
       default: "open",
     },
     adminNote: { type: String, trim: true, maxlength: 500, default: "" },
     resolution: {
-      outcome: { type: String, enum: ["refund_full", "refund_partial", "seller_paid", "closed", ""], default: "" },
+      outcome: { type: String, enum: ["refund_full", "refund_partial", "seller_paid", "split", "closed", ""], default: "" },
       refundAmount: { type: Number, default: 0, min: 0 },
       splitMode: { type: String, enum: ["equal", "ratio", "amount", ""], default: "" },
       buyerSharePercent: { type: Number, default: null, min: 0, max: 100 },
       sellerGrossRemainder: { type: Number, default: 0, min: 0 },
+      buyerShareAmount: { type: Number, default: 0, min: 0 },
+      sellerShareAmount: { type: Number, default: 0, min: 0 },
+      platformCommission: { type: Number, default: 0, min: 0 },
+      sellerNetPayout: { type: Number, default: 0, min: 0 },
       returnRequired: { type: Boolean, default: false },
       returnDirection: { type: String, enum: ["buyer_to_seller", "seller_to_buyer", "none"], default: "none" },
       returnNote: { type: String, trim: true, maxlength: 500, default: "" },
@@ -44,7 +48,7 @@ const disputeSchema = new Schema(
 );
 
 // One OPEN dispute per sub-order, enforced by the database
-disputeSchema.index({ subOrder: 1 }, { unique: true, partialFilterExpression: { status: { $in: ["open", "resolving_refund"] } } });
+disputeSchema.index({ subOrder: 1 }, { unique: true, partialFilterExpression: { status: { $in: ["open", "resolving_refund", "resolving_split"] } } });
 disputeSchema.index({ status: 1, createdAt: -1 });
 disputeSchema.index({ seller: 1, status: 1 });
 
