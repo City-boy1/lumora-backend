@@ -15,7 +15,7 @@ async function refreshRefundBlockedPayouts(orderId) {
   const subs = await SubOrder.find({ order: orderId, payoutStatus: { $nin: ["queued", "paid"] } })
     .select("_id status receivedAt sellerAmount refundedSellerAmount").lean();
   if (!subs.length) return;
-  const openDisputes = await Dispute.find({ subOrder: { $in: subs.map((sub) => sub._id) }, status: "open" })
+  const openDisputes = await Dispute.find({ subOrder: { $in: subs.map((sub) => sub._id) }, status: { $in: ["open", "resolving_refund"] } })
     .select("subOrder").lean();
   const disputed = new Set(openDisputes.map((row) => String(row.subOrder)));
   // A refund on another seller sub-order must not block this seller's payout.
