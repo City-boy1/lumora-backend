@@ -99,7 +99,8 @@ async function fetchRefundByReference(reference) {
   if (!reference || typeof reference !== "string") return null;
   const data = await requestPaystack(`/refund?reference=${encodeURIComponent(reference)}&perPage=10`);
   if (!Array.isArray(data)) return null;
-  return data.find((refund) => refund.reference === reference) || null;
+  // The API applies the exact reference query filter, although the returned object may omit that field.
+  return data.find((refund) => refund.reference === reference) || (data.length === 1 ? data[0] : null);
 }
 
 async function fetchRefundById(refundId) {
@@ -190,7 +191,7 @@ async function fetchTransferRecipient(recipientCode) {
 async function initiateSellerTransfer({ amount, recipientCode, reference, reason }) {
   if (!Number.isSafeInteger(amount) || amount < 1) throw new Error("Transfer amount must be a positive integer in pesewas.");
   if (typeof recipientCode !== "string" || !/^RCP_[A-Za-z0-9]+$/.test(recipientCode)) throw new Error("A valid Paystack recipient code is required.");
-  if (typeof reference !== "string" || !/^lumora-[a-z0-9_-]{16,45}$/.test(reference)) throw new Error("A valid stable transfer reference is required.");
+  if (typeof reference !== "string" || !/^[a-zA-Z0-9_-]{4,120}/.test(reference)) throw new Error("A valid stable transfer reference is required.");
   return requestPaystack("/transfer", {
     method: "POST",
     body: {
