@@ -80,7 +80,7 @@ async function attachDisputes(subs) {
   if (!subs.length) return subs;
   const rows = await Dispute.find({ subOrder: { $in: subs.map((s) => s._id) } })
     .sort({ createdAt: -1 })
-    .select("subOrder status adminNote")
+    .select("subOrder status adminNote resolution")
     .lean();
   const newest = new Map();
   for (const r of rows) if (!newest.has(String(r.subOrder))) newest.set(String(r.subOrder), r);
@@ -104,10 +104,13 @@ const shapeSub = (s) => ({
   receivedAt: s.receivedAt || null,
   receivedBy: s.receivedBy || null,
   payoutStatus: s.payoutStatus || "not_ready",
+  refundStatus: s.refundStatus || "none",
+  refundAmount: Number(s.refundAmount || 0),
+  refundReference: s.refundReference || "",
   payoutTransferStatus: s.payoutTransferStatus || "not_started",
   payoutPaidAt: s.payoutPaidAt || null,
     cancelRequest: shapeCancelRequest(s.cancelRequest),
-  dispute: s.dispute ? { status: s.dispute.status, adminNote: s.dispute.adminNote || "" } : null,
+  dispute: s.dispute ? { status: s.dispute.status, adminNote: s.dispute.adminNote || "", resolution: s.dispute.resolution || null } : null,
 });
 
 function deriveStatus(subs) {
