@@ -14,7 +14,7 @@ async function refreshRefundBlockedPayouts(orderId) {
   const order = await ShopOrder.findById(orderId).select("payment.status refunds").lean();
   if (!order) return;
   const subs = await SubOrder.find({ order: orderId, payoutStatus: { $nin: ["queued", "paid"] }, disputeLock: { $ne: true } })
-    .select("_id status receivedAt sellerAmount refundedSellerAmount refundStatus disputeLock payoutTransferStatus payoutTransferReference").lean();
+    .select("_id status receivedAt subtotal refundedSubtotal sellerAmount refundedSellerAmount sellerFeeDeduction refundStatus disputeLock payoutTransferStatus payoutTransferReference").lean();
   if (!subs.length) return;
   const openDisputes = await Dispute.find({ subOrder: { $in: subs.map((sub) => sub._id) }, status: { $in: ["open", "resolving_refund", "resolving_split"] } })
     .select("subOrder").lean();
@@ -119,7 +119,7 @@ exports.listPaymentOversight = asyncHandler(async (req, res) => {
 
   const subOrders = orders.length
     ? await SubOrder.find({ order: { $in: orders.map((order) => order._id) } })
-        .select("order seller store subtotal sellerAmount platformFee refundedSubtotal refundedSellerAmount refundedPlatformFee sellerFeeDeduction refundStatus refundReference refundAmount payoutStatus status receivedAt cancelledBy cancelledByRole")
+        .select("order seller store subtotal sellerAmount platformFee refundedSubtotal refundedSellerAmount refundedPlatformFee sellerFeeDeduction refundStatus refundReference refundAmount payoutStatus status receivedAt cancelledBy cancelledByRole timeline")
         .populate("seller", "name email")
         .populate("cancelledBy", "name email")
         .lean()
@@ -152,7 +152,7 @@ exports.listPaymentOversight = asyncHandler(async (req, res) => {
       orderStatus: sub.status || "placed",
       cancelledByRole: sub.cancelledByRole || null,
       cancelledBy: sub.cancelledBy ? { id: String(sub.cancelledBy._id || sub.cancelledBy), name: sub.cancelledBy.name || "", email: sub.cancelledBy.email || "", role: sub.cancelledByRole || "unknown" } : null,
-      cancelledAt: sub.cancelledAt || null,
+      cancelledAt: [...(sub.timeline || [])].reverse().find((entry) => entry.status === "cancelled")?.at || null,
       receivedAt: sub.receivedAt || null,
     });
   }
