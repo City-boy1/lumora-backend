@@ -393,7 +393,7 @@ exports.reconcileSellerTransfer = asyncHandler(async (req, res) => {
 exports.listSellerPayouts = asyncHandler(async (req, res) => {
   const payoutStatus = oneOf(req.query.status, ["held", "eligible", "queued", "paid", "cancelled", "test_completed"], "payout status");
   const page = parsePage(req.query.page);
-  const filter = { payoutStatus: { $in: payoutStatus ? [payoutStatus] : ["held", "eligible", "queued", "paid", "test_completed"] } };
+  const filter = { payoutStatus: { $in: payoutStatus ? [payoutStatus] : ["held", "eligible", "queued", "paid", "cancelled", "test_completed"] } };
   const [rows, total] = await Promise.all([
     SubOrder.find(filter).populate("seller", "name email").sort({ createdAt: -1, _id: -1 })
       .skip((page - 1) * PAGE_SIZE).limit(PAGE_SIZE).lean(),
