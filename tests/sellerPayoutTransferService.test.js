@@ -37,13 +37,15 @@ function query(value) {
 
 function installMocks() {
   const fakeSubOrder = {
-    findById: () => ({ lean: async () => sub }),
-    findOneAndUpdate: async (filter, update) => {
-      if (filter.payoutStatus !== sub.payoutStatus ||
-          filter.payoutTransferStatus !== sub.payoutTransferStatus ||
-          filter.disputeLock && sub.disputeLock) return null;
+    findById: () => query(sub),
+    findOneAndUpdate: (filter, update) => {
+      if ((filter.payoutStatus && filter.payoutStatus !== sub.payoutStatus) ||
+          (filter.payoutTransferStatus && filter.payoutTransferStatus !== sub.payoutTransferStatus) ||
+          (filter.disputeLock === true && sub.disputeLock)) return Promise.resolve(null);
       Object.assign(sub, update.$set);
-      return sub;
+      const result = Promise.resolve(sub);
+      result.lean = async () => sub;
+      return result;
     },
     updateOne: async (filter, update) => {
       if (filter.payoutTransferReference && filter.payoutTransferReference !== sub.payoutTransferReference) return { matchedCount: 0 };
@@ -68,7 +70,7 @@ function installMocks() {
       amount: 8500, currency: "GHS", recipient: 12345,
     }),
     fetchTransferRecipient: async () => ({ id: 12345 }),
-    finalizeSellerTransfer: async () => ({ status: "success" }),
+    finalizeSellerTransfer: async () => { transferStatus = "success"; return { status: "success" }; },
   };
   const fakeNotify = { notifyFinance: async () => {} };
   const replacements = [
@@ -108,6 +110,19 @@ test.beforeEach(() => {
   lastInitiatedReference = "";
   transferReference = "";
   simulateTimeout = false;
+});
+
+test("Paystack OTP approval holds the payout until admin finalizes and verification succeeds", async () => {
+  providerStatus = "otp";
+  const pending = await service.initiateEligibleSellerPayout(sub._id);
+  assert.equal(pending.status, "awaiting_approval");
+  assert.equal(sub.payoutTransferStatus, "awaiting_approval");
+  assert.equal(sub.payoutTransferProviderId, "TRF_TEST");
+  assert.equal(sub.payoutStatus, "queued");
+  const finalized = await service.finalizeSellerPayout(sub._id, "654321");
+  assert.equal(finalized.status, "test_success");
+  assert.equal(sub.payoutTransferStatus, "test_success");
+  assert.equal(sub.payoutStatus, "test_completed");
 });
 
 test("initiates a seller payout once and records test success only after verification", async () => {
