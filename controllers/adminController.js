@@ -164,132 +164,120 @@ const rejectProduct = async (req, res) => {
 
 /* ---------- Categories ---------- */
 
-// GET /api/admin/categories  (with how many products use each)
+const parseVariantAttributes = (raw) => {
+  if (raw === undefined || raw === null || raw === "") return [];
+  let value = raw;
+  if (typeof value === "string") {
+    try { value = JSON.parse(value); } catch { throw Object.assign(new Error("Product options must be valid JSON"), { statusCode: 400 }); }
+  }
+  if (!Array.isArray(value) || value.length > 12) throw Object.assign(new Error("Add no more than 12 product option types"), { statusCode: 400 });
+  const seen = new Set();
+  return value.map((item) => {
+    const key = typeof item?.key === "string" ? item.key.trim().toLowerCase() : "";
+    const label = cleanName(item?.label);
+    const options = Array.isArray(item?.options) ? item.options.map(cleanName).filter(Boolean) : [];
+    if (!/^[a-z][a-z0-9_]{0,39}$/.test(key) || !label || label.length > 40 || seen.has(key) || options.length > 40 || options.some((v) => v.length > 80)) {
+      throw Object.assign(new Error("Each product option needs a unique key, label and valid option list"), { statusCode: 400 });
+    }
+    seen.add(key);
+    return { key, label, options: [...new Set(options)], required: item.required !== false };
+  });
+};
+
+const resolveParent = async (parentId, currentId = null) => {
+  if (!parentId) return null;
+  if (!isValidObjectId(parentId) || (currentId && String(parentId) === String(currentId))) {
+    throw Object.assign(new Error("Choose a valid parent category"), { statusCode: 400 });
+  }
+  const parent = await Category.findById(parentId).select("_id parent").lean();
+  if (!parent || parent.parent) throw Object.assign(new Error("Categories can have one parent level only"), { statusCode: 400 });
+  return parent._id;
+};
+
+// GET /api/admin/categories
 const getCategoriesAdmin = async (req, res) => {
   try {
     const [categories, counts] = await Promise.all([
-      Category.find().sort({ name: 1 }).lean(),
+      Category.find().sort({ parent: 1, sortOrder: 1, name: 1 }).lean(),
       Product.aggregate([{ $group: { _id: "$category", count: { $sum: 1 } } }]),
     ]);
-
-    const countMap = new Map(counts.map((c) => [String(c._id), c.count]));
-
-    return res.status(200).json(
-      categories.map((c) => ({ ...c, productCount: countMap.get(String(c._id)) || 0 }))
-    );
+    const countMap = new Map(counts.map((item) => [String(item._id), item.count]));
+    return res.status(200).json(categories.map((item) => ({
+      ...item, productCount: countMap.get(String(item._id)) || 0,
+    })));
   } catch (err) {
     console.error("getCategoriesAdmin:", err);
     return res.status(500).json({ message: "Server Error" });
   }
 };
 
-// POST /api/admin/categories   body: { name }
 const createCategory = async (req, res) => {
   try {
     const name = cleanName(req.body?.name);
-
-    if (name.length < 2 || name.length > 40) {
-      return res.status(400).json({ message: "Category name must be 2 to 40 characters" });
-    }
-
+    if (name.length < 2 || name.length > 40) return res.status(400).json({ message: "Category name must be 2 to 40 characters" });
     const slug = slugify(name);
-    if (!slug) {
-      return res.status(400).json({ message: "Category name must contain letters or numbers" });
-    }
+    if (!slug) return res.status(400).json({ message: "Category name must contain letters or numbers" });
+    const parent = await resolveParent(req.body?.parent);
+    const variantAttributes = parseVariantAttributes(req.body?.variantAttributes);
     const imageUrl = await resolveCategoryImage(req);
-    const category = await Category.create({ name, slug, imageUrl });
-    await logAudit(req, {
-      action: "category_created",
-      targetType: "category",
-      targetId: category._id,
-      targetLabel: category.name,
-    });
+    const category = await Category.create({ name, slug, parent, variantAttributes, imageUrl });
+    await logAudit(req, { action: "category_created", targetType: "category", targetId: category._id, targetLabel: category.name });
     return res.status(201).json({ message: "Category created", category });
   } catch (err) {
     if (err.statusCode === 400) return res.status(400).json({ message: err.message });
-    if (err.code === 11000) {
-      return res.status(409).json({ message: "A category with that name already exists" });
-    }
+    if (err.code === 11000) return res.status(409).json({ message: "A category with that name already exists" });
     console.error("createCategory:", err);
     return res.status(500).json({ message: "Server Error" });
   }
 };
 
-// PUT /api/admin/categories/:id   body: { name }
 const updateCategory = async (req, res) => {
   try {
-    if (!isValidObjectId(req.params.id)) {
-      return res.status(400).json({ message: "Invalid category ID" });
-    }
-
-    const name = cleanName(req.body?.name);
-    if (name.length < 2 || name.length > 40) {
-      return res.status(400).json({ message: "Category name must be 2 to 40 characters" });
-    }
-
-    const slug = slugify(name);
-    if (!slug) {
-      return res.status(400).json({ message: "Category name must contain letters or numbers" });
-    }
-    const before = await Category.findById(req.params.id).select("name imageUrl").lean();
+    if (!isValidObjectId(req.params.id)) return res.status(400).json({ message: "Invalid category ID" });
+    const before = await Category.findById(req.params.id).lean();
     if (!before) return res.status(404).json({ message: "Category not found" });
+    const name = req.body?.name === undefined ? before.name : cleanName(req.body.name);
+    if (name.length < 2 || name.length > 40) return res.status(400).json({ message: "Category name must be 2 to 40 characters" });
+    const slug = slugify(name);
+    if (!slug) return res.status(400).json({ message: "Category name must contain letters or numbers" });
+    const parent = req.body?.parent === undefined ? before.parent : await resolveParent(req.body.parent, req.params.id);
+    const variantAttributes = req.body?.variantAttributes === undefined ? before.variantAttributes : parseVariantAttributes(req.body.variantAttributes);
+    if (!parent && await Category.exists({ parent: req.params.id })) {
+      // A category with children cannot be moved into the child level.
+      if (req.body?.parent) throw Object.assign(new Error("Move or remove this category's children first"), { statusCode: 400 });
+    }
     const imageUrl = await resolveCategoryImage(req, before.imageUrl || "");
-    const category = await Category.findByIdAndUpdate(
-      req.params.id,
-      { name, slug, imageUrl },
-      { returnDocument: "after", runValidators: true }
-    );
-
-    if (!category) return res.status(404).json({ message: "Category not found" });
-
+    const category = await Category.findByIdAndUpdate(req.params.id, { name, slug, parent, variantAttributes, imageUrl }, { returnDocument: "after", runValidators: true });
     if (before.imageUrl && before.imageUrl !== imageUrl) await deleteFile(before.imageUrl);
-
-    await logAudit(req, {
-      action: "category_updated",
-      targetType: "category",
-      targetId: category._id,
-      targetLabel: category.name,
-      meta: { from: before?.name || "", imageChanged: (before?.imageUrl || "") !== imageUrl },
-    });
+    await logAudit(req, { action: "category_updated", targetType: "category", targetId: category._id, targetLabel: category.name, meta: { from: before.name, imageChanged: before.imageUrl !== imageUrl } });
     return res.status(200).json({ message: "Category updated", category });
   } catch (err) {
     if (err.statusCode === 400) return res.status(400).json({ message: err.message });
-    if (err.code === 11000) {
-      return res.status(409).json({ message: "A category with that name already exists" });
-    }
+    if (err.code === 11000) return res.status(409).json({ message: "A category with that name already exists" });
     console.error("updateCategory:", err);
     return res.status(500).json({ message: "Server Error" });
   }
 };
 
-// DELETE /api/admin/categories/:id  (blocked while products use it)
 const deleteCategory = async (req, res) => {
   try {
-    if (!isValidObjectId(req.params.id)) {
-      return res.status(400).json({ message: "Invalid category ID" });
+    if (!isValidObjectId(req.params.id)) return res.status(400).json({ message: "Invalid category ID" });
+    const [inUse, hasChildren] = await Promise.all([
+      Product.countDocuments({ category: req.params.id }),
+      Category.exists({ parent: req.params.id }),
+    ]);
+    if (inUse || hasChildren) {
+      return res.status(409).json({ message: hasChildren
+        ? "Move or delete this category's subcategories first."
+        : `${inUse} product${inUse === 1 ? " uses" : "s use"} this category. Move or delete them first.` });
     }
-
-    const inUse = await Product.countDocuments({ category: req.params.id });
-    if (inUse > 0) {
-      return res.status(409).json({
-        message: `${inUse} product${inUse === 1 ? " uses" : "s use"} this category. Move or delete ${
-          inUse === 1 ? "it" : "them"
-        } first.`,
-      });
-    }
-
     const category = await Category.findByIdAndDelete(req.params.id);
     if (!category) return res.status(404).json({ message: "Category not found" });
     if (category.imageUrl) await deleteFile(category.imageUrl);
-
-    await logAudit(req, {
-      action: "category_deleted",
-      targetType: "category",
-      targetId: category._id,
-      targetLabel: category.name,
-    });
+    await logAudit(req, { action: "category_deleted", targetType: "category", targetId: category._id, targetLabel: category.name });
     return res.status(200).json({ message: "Category deleted" });
   } catch (err) {
+    if (err.statusCode === 400) return res.status(400).json({ message: err.message });
     console.error("deleteCategory:", err);
     return res.status(500).json({ message: "Server Error" });
   }
