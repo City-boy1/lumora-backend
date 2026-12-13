@@ -151,6 +151,9 @@ exports.resolveDispute = asyncHandler(async (req, res) => {
   }
 
   await logAudit(req, { action: "dispute_resolved", targetType: "dispute", targetId: dispute._id, targetLabel: `Order ${dispute.orderNumber}`, reason: dispute.adminNote, meta: { outcome: status, refundAmount: status === "resolved_refund" ? refundAmount : 0 } });
+  if (status === "resolved_refund") {
+    return res.json({ dispute: { _id: dispute._id, status: dispute.status, adminNote: dispute.adminNote, resolvedAt: dispute.resolvedAt }, refund });
+  }
   try {
     const outcomeText = status === "resolved_refund"
       ? `was resolved with a buyer refund of GHS ${refundAmount.toFixed(2)}`
