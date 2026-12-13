@@ -223,7 +223,7 @@ async function retryFailedSellerPayout(subOrderId) {
 }
 
 async function finalizeSellerPayout(subOrderId, otp) {
-  const sub = await SubOrder.findById(subOrderId).select("payoutTransferReference payoutTransferProviderId payoutTransferStatus payoutStatus seller order sellerAmount refundedSellerAmount").lean();
+  const sub = await SubOrder.findById(subOrderId).select("payoutTransferReference payoutTransferProviderId payoutTransferStatus payoutStatus seller order sellerAmount refundedSellerAmount refundStatus").lean();
   if (!sub || sub.payoutTransferStatus !== "awaiting_approval" || !sub.payoutTransferProviderId) return { skipped: true, reason: "This payout is not waiting for an OTP approval." };
   const result = await finalizeSellerTransfer({ transferCode: sub.payoutTransferProviderId, otp });
   const status = String(result?.status || "").toLowerCase();
@@ -252,7 +252,7 @@ async function finalizeSellerPayout(subOrderId, otp) {
 }
 
 async function reconcileSellerPayout(subOrderId) {
-  const sub = await SubOrder.findById(subOrderId).select("payoutTransferReference payoutTransferStatus payoutStatus seller order sellerAmount refundedSellerAmount").lean();
+  const sub = await SubOrder.findById(subOrderId).select("payoutTransferReference payoutTransferStatus payoutStatus seller order sellerAmount refundedSellerAmount refundStatus").lean();
   if (!sub?.payoutTransferReference) return { reconciled: false, reason: "No transfer reference exists." };
   if (["success", "test_success", "failed"].includes(sub.payoutTransferStatus)) {
     return { reconciled: true, status: sub.payoutTransferStatus };
