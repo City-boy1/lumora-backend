@@ -22,7 +22,7 @@ function minorUnits(amount) {
 }
 
 async function transferMatchesExpectedSeller(sub, transfer) {
-  if (!sub || sub.refundStatus === "failed" || String(transfer?.reference || "") !== String(sub.payoutTransferReference || "") ||
+  if (!sub || sub.disputeLock || sub.refundStatus === "failed" || String(transfer?.reference || "") !== String(sub.payoutTransferReference || "") ||
       Number(transfer?.amount) !== minorUnits(Math.max(0, Number(sub.sellerAmount || 0) - Number(sub.refundedSellerAmount || 0))) ||
       String(transfer?.currency || "").toUpperCase() !== "GHS") return false;
   const [order, destination, dispute] = await Promise.all([
@@ -44,7 +44,7 @@ async function transferMatchesExpectedSeller(sub, transfer) {
 
 async function eligibleSnapshot(subOrderId) {
   const sub = await SubOrder.findById(subOrderId).lean();
-  if (!sub || sub.payoutStatus !== "eligible" || sub.status !== "delivered" || !sub.receivedAt || sub.refundStatus === "failed") return null;
+  if (!sub || sub.disputeLock || sub.payoutStatus !== "eligible" || sub.status !== "delivered" || !sub.receivedAt || sub.refundStatus === "failed") return null;
   const [order, destination, dispute] = await Promise.all([
     ShopOrder.findById(sub.order).select("payment.status refunds").lean(),
     SellerPayoutDestination.findOne({ seller: sub.seller }).select("+paystackRecipientCode").lean(),
@@ -76,6 +76,7 @@ async function initiateEligibleSellerPayout(subOrderId) {
   const claim = await SubOrder.findOneAndUpdate({
     _id: snapshot.sub._id,
     payoutStatus: "eligible",
+    disputeLock: { $ne: true },
     payoutTransferStatus: "not_started",
     payoutTransferReference: "",
     status: "delivered",
@@ -180,6 +181,7 @@ async function retryFailedSellerPayout(subOrderId) {
   const claim = await SubOrder.findOneAndUpdate({
     _id: subOrderId,
     payoutStatus: "eligible",
+    disputeLock: { $ne: true },
     payoutTransferStatus: "failed",
     payoutTransferReference: previous.payoutTransferReference,
   }, {
