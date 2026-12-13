@@ -13,6 +13,19 @@ const STATUSES = ["open", "resolving_refund", "resolving_split", "resolved_refun
 const RESOLUTIONS = ["resolved_refund", "resolved_no_action", "closed"];
 const PAGE_SIZE = 20;
 
+async function refreshParentDisputeStatus(orderId) {
+  const order = await ShopOrder.findById(orderId).select("payment.status").lean();
+  if (!order) return;
+  const active = await Dispute.exists({ order: orderId, status: { $in: ["open", "resolving_refund", "resolving_split"] } });
+  let orderStatus = "PAID_HELD";
+  if (order.payment?.status === "refunded") orderStatus = "REFUNDED";
+  else if (active) orderStatus = "DISPUTED";
+  else if (await Dispute.exists({ order: orderId, status: { $in: ["resolved_refund", "resolved_split", "resolved_no_action"] } })) orderStatus = "DISPUTE_RESOLVED";
+  await ShopOrder.updateOne({ _id: orderId }, { $set: { orderStatus } });
+}
+
+
+
 const OUTCOME_TEXT = {
   resolved_refund: "was flagged for refund review",
   resolved_no_action: "was reviewed and no action was taken",
@@ -212,6 +225,7 @@ exports.resolveDispute = asyncHandler(async (req, res) => {
         { recipient: dispute.seller, type: "general", title: "A dispute on your order was reviewed", message: `The dispute on order ${dispute.orderNumber} ${outcomeText}. The affected seller balance remains held until the refund is confirmed. Note from our team: ${dispute.adminNote}`, link: `/dashboard/sales?sub=${dispute.subOrder}`, isRead: false, relatedOrder: dispute.order },
       ]);
     } catch (err) { console.error("dispute notification failed:", err.message); }
+    await refreshParentDisputeStatus(dispute.order);
     return res.json({
       dispute: { _id: dispute._id, status: dispute.status, adminNote: dispute.adminNote, resolvedAt: dispute.resolvedAt },
       refund,
@@ -253,7 +267,8 @@ exports.resolveDispute = asyncHandler(async (req, res) => {
 
   await logAudit(req, { action: "dispute_resolved", targetType: "dispute", targetId: dispute._id, targetLabel: `Order ${dispute.orderNumber}`, reason: dispute.adminNote, meta: { outcome: status, refundAmount: status === "resolved_refund" ? refundAmount : 0 } });
   if (status === "resolved_refund") {
-    return res.json({ dispute: { _id: dispute._id, status: dispute.status, adminNote: dispute.adminNote, resolvedAt: dispute.resolvedAt }, refund });
+    await refreshParentDisputeStatus(dispute.order);
+  return res.json({ dispute: { _id: dispute._id, status: dispute.status, adminNote: dispute.adminNote, resolvedAt: dispute.resolvedAt }, refund });
   }
   try {
     const outcomeText = status === "resolved_refund"
@@ -305,6 +320,7 @@ exports.finalizeSplitDispute = async (disputeId) => {
     { returnDocument: "after" }
   ).lean();
   if (!completed) return { skipped: true, reason: "Split dispute state changed during finalization." };
+  await refreshParentDisputeStatus(order._id);
 
   let payout = null;
   if (sellerNet > 0) {
