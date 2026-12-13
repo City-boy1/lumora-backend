@@ -95,6 +95,14 @@ const shapeSub = (s) => ({
   _id: s._id,
   store: { _id: s.store?._id, name: s.store?.name, logo: s.store?.logo || "" },
   status: s.status,
+  cancelledByRole: s.cancelledByRole || null,
+  cancelledBy: s.cancelledBy ? {
+    id: String(s.cancelledBy._id || s.cancelledBy),
+    name: s.cancelledBy.name || "",
+    email: s.cancelledBy.email || "",
+    role: s.cancelledByRole || "unknown",
+  } : null,
+  cancelledAt: [...(s.timeline || [])].reverse().find((t) => t.status === "cancelled")?.at || null,
   subtotal: s.subtotal,
   items: (s.items || []).map((i) => ({
     product: i.product, title: i.title, image: i.image, color: i.color, size: i.size,
@@ -184,7 +192,7 @@ function shapeOrder(o, subs) {
 }
 
 async function fullOrder(orderLean) {
-  const subs = await attachDisputes(await SubOrder.find({ order: orderLean._id }).sort({ createdAt: 1 }).lean());
+  const subs = await attachDisputes(await SubOrder.find({ order: orderLean._id }).populate("cancelledBy", "name email").sort({ createdAt: 1 }).lean());
   return shapeOrder(orderLean, subs);
 }
 
