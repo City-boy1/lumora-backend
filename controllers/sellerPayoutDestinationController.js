@@ -124,6 +124,7 @@ exports.saveMyPayoutDestination = async (req, res) => {
     // not verified through Paystack or manually approved by an admin.
     recipientRegistrationStatus: "created",
     paystackRecipientCode: recipient.recipientCode,
+    paystackRecipientId: recipient.recipientId || "",
     ownershipMatchStatus: "matched",
     manualReviewStatus: "approved",
     verificationMethod: "seller_phone_otp",
