@@ -829,6 +829,9 @@ exports.applyRefundEvent = async (reference, status, providerData = {}) => {
         if (!updated) return;
 
         for (const allocation of refund.sellerAllocations || []) {
+          const beforeSub = await SubOrder.findOne({ _id: allocation.subOrder, order: updated._id }).session(session).lean();
+          if (!beforeSub) throw new Error("Refund allocation seller order was not found.");
+          const fullSellerRefund = Number(beforeSub.refundedSubtotal || 0) + Number(allocation.amount || 0) >= Number(beforeSub.subtotal || 0) - 0.005;
           const applied = await SubOrder.updateOne(
             { _id: allocation.subOrder, order: updated._id },
             {
@@ -837,7 +840,7 @@ exports.applyRefundEvent = async (reference, status, providerData = {}) => {
                 refundedSellerAmount: allocation.sellerAmount,
                 refundedPlatformFee: allocation.platformFee,
               },
-              $set: { payoutStatus: "held" },
+              $set: { payoutStatus: "held", refundStatus: fullSellerRefund ? "refunded" : "none", refundReference: reference, refundAmount: Number(allocation.amount || 0) },
             },
             { session }
           );
