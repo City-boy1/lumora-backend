@@ -7,7 +7,7 @@ const sellerA = {
   seller: "cccccccccccccccccccccccc", status: "cancelled", payoutStatus: "eligible",
   payoutTransferStatus: "not_started", payoutTransferReference: "",
   subtotal: 60, sellerAmount: 51, platformFee: 9, refundedSubtotal: 0,
-  refundedSellerAmount: 0, refundedPlatformFee: 0, refundStatus: "none",
+  refundedSellerAmount: 0, refundedPlatformFee: 0, refundStatus: "none", sellerFault: false,
   disputeLock: false, store: { name: "Store A" },
 };
 const sellerB = {
@@ -21,7 +21,7 @@ const sellerB = {
 const order = {
   _id: sellerA.order, buyer: "ffffffffffffffffffffffff", orderNumber: "LM-100",
   itemsTotal: 100, deliveryFee: 0, grandTotal: 100,
-  payment: { status: "paid", reference: "pay_ref_1", refundReservedAmount: 0, refundedAmount: 0 },
+  payment: { status: "paid", reference: "pay_ref_1", amount: 101.99, processingFee: 1.99, refundReservedAmount: 0, refundedAmount: 0 },
   refunds: [],
 };
 let disputeState = null;
@@ -195,4 +195,16 @@ test("an ambiguous Paystack refund remains reserved and is not blindly resubmitt
   assert.equal(order.refunds[0].status, "needs_attention");
   assert.equal(sellerA.refundStatus, "needs_attention");
   assert.equal(sellerB.payoutStatus, "eligible");
+});
+
+
+test("seller-fault cancellation refunds the allocated Paystack fee and records the seller deduction", async () => {
+  sellerA.sellerFault = true;
+  const result = await service.refundSellerAllocation(sellerA._id);
+  assert.equal(result.initiated, true);
+  assert.equal(order.refunds[0].amount, 61.19);
+  assert.equal(order.refunds[0].processingFeeAmount, 1.19);
+  assert.equal(order.refunds[0].sellerAllocations[0].amount, 60);
+  assert.equal(order.refunds[0].sellerAllocations[0].processingFeeDeduction, 1.19);
+  assert.equal(order.payment.refundReservedAmount, 61.19);
 });
