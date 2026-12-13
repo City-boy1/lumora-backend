@@ -41,7 +41,7 @@ function cloudinaryPublicId(url) {
   if (typeof url !== "string") return null;
   try {
     const parsed = new URL(url);
-    const match = parsed.pathname.match(/^\/[^/]+\/image\/upload\/(?:v\\d+\/)?(.+)\.(?:png|jpe?g|webp)$/i);
+    const match = parsed.pathname.match(/^\/[^/]+\/image\/upload\/(?:v[0-9]+\/)?(.+)\.(?:png|jpe?g|webp)$/i);
     return match ? decodeURIComponent(match[1]) : null;
   } catch {
     return null;
