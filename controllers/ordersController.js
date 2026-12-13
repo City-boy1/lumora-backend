@@ -127,6 +127,7 @@ function shapeOrder(o, subs) {
   return {
     _id: o._id,
     orderNumber: o.orderNumber,
+    orderStatus: o.orderStatus || "PENDING_PAYMENT",
     createdAt: o.createdAt,
     address: o.address,
     phone: o.phone,
@@ -140,6 +141,9 @@ function shapeOrder(o, subs) {
       status: o.payment.status,
       reference: o.payment.reference,
       amount: o.payment.amount,
+      baseAmount: o.payment.baseAmount,
+      processingFee: o.payment.processingFee,
+      processingFeeRateBps: o.payment.processingFeeRateBps,
       currency: o.payment.currency,
       paidAt: o.payment.paidAt,
       channel: o.payment.channel,
