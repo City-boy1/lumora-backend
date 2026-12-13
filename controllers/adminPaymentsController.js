@@ -26,11 +26,13 @@ async function refreshRefundBlockedPayouts(orderId) {
       ["pending", "processing", "needs_attention", "pending_review"].includes(refund.status) &&
       (refund.sellerAllocations || []).some((allocation) => String(allocation.subOrder) === String(sub._id))
     );
+    const hasDispute = disputed.has(String(sub._id));
     const eligible = canRelease && sub.status === "delivered" && !!sub.receivedAt &&
-      net > 0 && !disputed.has(String(sub._id)) && !activeRefund;
+      net > 0 && !hasDispute && !activeRefund;
+    const nextPayoutStatus = eligible ? "eligible" : (hasDispute || activeRefund ? "held" : "not_ready");
     await SubOrder.updateOne(
       { _id: sub._id, payoutStatus: { $nin: ["queued", "paid"] } },
-      { $set: { payoutStatus: eligible ? "eligible" : "held" } }
+      { $set: { payoutStatus: nextPayoutStatus } }
     );
   }
 }
