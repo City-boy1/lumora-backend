@@ -242,8 +242,9 @@ exports.createOrder = asyncHandler(async (req, res) => {
       throw new HttpError(400, `You can't buy your own product (${p.title}). Remove it from your cart.`);
     }
 
-    const v = (p.variants || []).find(
-      (x) => (x.color || "") === (l.color || "") && (x.size || "") === (l.size || "")
+    const v = (p.variants || []).find((x) => l.variantId
+      ? String(x._id) === String(l.variantId)
+      : (x.color || "") === (l.color || "") && (x.size || "") === (l.size || "")
     );
     if (!v) { problems.add(`${p.title} is no longer available in that option.`); continue; }
 
@@ -294,6 +295,7 @@ exports.createOrder = asyncHandler(async (req, res) => {
       image: v.imageUrl || p.imgUrl || "",
       color: v.color || "",
       size: v.size || "",
+      attributes: v.attributes ? Object.fromEntries(v.attributes) : {},
       unitPrice: v.price,
       quantity,
       lineTotal: money(v.price * quantity),
