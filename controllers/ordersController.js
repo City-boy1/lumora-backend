@@ -592,6 +592,9 @@ exports.confirmReceived = asyncHandler(async (req, res) => {
     ["pending", "processing", "needs_attention", "pending_review"].includes(refund.status) &&
     (refund.sellerAllocations || []).some((allocation) => String(allocation.subOrder) === String(sub._id))
   );
+  if (sub.payoutStatus === "held" && !hasDisputeRecord) {
+    throw new HttpError(409, "This seller balance is on hold while a refund or report is being processed. Refresh and try again shortly.");
+  }
   const remainingSellerNet = Math.max(0, Number(sub.sellerAmount || 0) - Number(sub.refundedSellerAmount || 0));
   const payoutCanBecomeEligible = order.payment?.status === "paid" && sub.status === "delivered" &&
     !activeRefundForThisSeller && remainingSellerNet > 0;
@@ -649,6 +652,7 @@ exports.reportProblem = asyncHandler(async (req, res) => {
     {
       _id: sub._id,
       status: "delivered",
+      receivedAt: null,
       payoutStatus: { $nin: ["queued", "paid"] },
       payoutTransferStatus: { $in: ["not_started", "failed", null] },
     },
