@@ -203,7 +203,7 @@ const getProducts = async (req, res) => {
       const terms = normalized.split(" ").filter(Boolean);
       const expanded = new Set(terms);
       for (const group of aliasGroups) {
-        if (group.some((word) => terms.includes(word) || terms.some((term) => word.startsWith(term) && term.length >= 4))) {
+        if (terms.length === 1 && group.some((word) => terms.includes(word) || terms.some((term) => word.startsWith(term) && term.length >= 4))) {
           group.forEach((word) => expanded.add(word));
         }
       }
