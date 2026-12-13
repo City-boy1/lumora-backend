@@ -16,7 +16,7 @@ async function refreshRefundBlockedPayouts(orderId) {
   const subs = await SubOrder.find({ order: orderId, payoutStatus: { $nin: ["queued", "paid"] }, disputeLock: { $ne: true } })
     .select("_id status receivedAt sellerAmount refundedSellerAmount refundStatus disputeLock payoutTransferStatus payoutTransferReference").lean();
   if (!subs.length) return;
-  const openDisputes = await Dispute.find({ subOrder: { $in: subs.map((sub) => sub._id) }, status: { $in: ["open", "resolving_refund"] } })
+  const openDisputes = await Dispute.find({ subOrder: { $in: subs.map((sub) => sub._id) }, status: { $in: ["open", "resolving_refund", "resolving_split"] } })
     .select("subOrder").lean();
   const disputed = new Set(openDisputes.map((row) => String(row.subOrder)));
   // A refund on another seller sub-order must not block this seller's payout.
@@ -875,6 +875,13 @@ exports.applyRefundEvent = async (reference, status, providerData = {}) => {
     if (!updated) return ShopOrder.findById(order._id);
 
     await refreshRefundBlockedPayouts(updated._id);
+    for (const allocation of refund.sellerAllocations || []) {
+      const splitDispute = await Dispute.findOne({ subOrder: allocation.subOrder, status: "resolving_split", "resolution.refundReference": reference }).select("_id").lean();
+      if (splitDispute) {
+        const { finalizeSplitDispute } = require("./adminDisputesController");
+        await finalizeSplitDispute(splitDispute._id);
+      }
+    }
     const buyer = await User.findById(updated.buyer).select("_id").lean();
     if (buyer) {
       try {
@@ -914,6 +921,13 @@ exports.applyRefundEvent = async (reference, status, providerData = {}) => {
     if (!updated) return ShopOrder.findById(order._id);
     for (const allocation of refund.sellerAllocations || []) {
       await SubOrder.updateOne({ _id: allocation.subOrder, order: order._id }, { $set: { refundStatus: "failed", refundReference: reference, refundAmount: Number(allocation.amount || 0) } });
+    }
+    for (const allocation of refund.sellerAllocations || []) {
+      const splitDispute = await Dispute.findOne({ subOrder: allocation.subOrder, status: "resolving_split", "resolution.refundReference": reference }).select("_id").lean();
+      if (splitDispute) {
+        await Dispute.updateOne({ _id: splitDispute._id, status: "resolving_split" }, { $set: { status: "open" }, $unset: { resolution: 1 } });
+        await SubOrder.updateOne({ _id: allocation.subOrder, disputeLock: true }, { $set: { disputeLock: false, payoutStatus: "held" } });
+      }
     }
     const active = updated.refunds.some((item) => ["pending", "processing", "needs_attention", "pending_review"].includes(item.status));
     const remainingRefundable = Number(updated.payment?.amount ?? updated.grandTotal) - Number(updated.payment?.refundedAmount || 0);
