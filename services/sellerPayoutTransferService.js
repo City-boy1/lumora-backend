@@ -252,7 +252,7 @@ async function finalizeSellerPayout(subOrderId, otp) {
 }
 
 async function reconcileSellerPayout(subOrderId) {
-  const sub = await SubOrder.findById(subOrderId).select("payoutTransferReference payoutTransferStatus payoutStatus").lean();
+  const sub = await SubOrder.findById(subOrderId).select("payoutTransferReference payoutTransferStatus payoutStatus seller order sellerAmount refundedSellerAmount").lean();
   if (!sub?.payoutTransferReference) return { reconciled: false, reason: "No transfer reference exists." };
   if (["success", "test_success", "failed"].includes(sub.payoutTransferStatus)) {
     return { reconciled: true, status: sub.payoutTransferStatus };
@@ -267,6 +267,10 @@ async function reconcileSellerPayout(subOrderId) {
     const verifiedDomain = String(transfer?.domain || "").toLowerCase();
     if ((testMode && verifiedDomain && verifiedDomain !== "test") || (!testMode && verifiedDomain === "test")) {
       return { reconciled: false, reason: "Paystack transfer domain does not match the configured mode. Manual review is required." };
+    }
+    if (!(await transferMatchesExpectedSeller(sub, transfer))) {
+      await SubOrder.updateOne({ _id: subOrderId, payoutTransferReference: sub.payoutTransferReference }, { $set: { payoutTransferStatus: "needs_review", payoutTransferUpdatedAt: new Date(), payoutTransferFailureReason: "Paystack success did not match the expected seller, amount, currency or recipient." } });
+      return { reconciled: false, status: "needs_review", reason: "Transfer details did not match LUMORA records. Seller was not marked paid." };
     }
     await SubOrder.updateOne({ _id: subOrderId, payoutTransferReference: sub.payoutTransferReference }, {
       $set: {
