@@ -3,7 +3,7 @@ const crypto = require("crypto");
 
 const parser = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 5 * 1024 * 1024, files: 1, fields: 10, fieldSize: 10 * 1024 },
+  limits: { fileSize: 2 * 1024 * 1024, files: 1, fields: 10, fieldSize: 10 * 1024 },
 }).single("image");
 
 function detectImage(buffer) {
@@ -17,7 +17,7 @@ module.exports = function uploadCategoryImage(req, res, next) {
   parser(req, res, (error) => {
     if (error) {
       const message = error.code === "LIMIT_FILE_SIZE"
-        ? "Category image must be 5 MB or smaller."
+        ? "Category image must be 2 MB or smaller."
         : "Category image upload failed.";
       return res.status(400).json({ message });
     }
