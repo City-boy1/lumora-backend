@@ -152,7 +152,8 @@ const getProducts = async (req, res) => {
           ? { products, total, page: pageNum, pages: Math.ceil(total / limitNum) }
           : products
       );
- 
+    };
+
     // ---- 1. Filters on stored fields ----
     const match = {
       reviewStatus: "approved",
