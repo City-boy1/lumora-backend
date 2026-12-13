@@ -71,7 +71,7 @@ async function refundSellerAllocation(subOrderId, { actorId = null, actorRole = 
     return { skipped: true, reason: "Refund balance changed concurrently; no duplicate refund was sent." };
   }
 
-  await SubOrder.updateOne({ _id: sub._id, status: "cancelled" }, { $set: { refundStatus: "processing", refundReference: reference, refundAmount: amount } });
+  await SubOrder.updateOne({ _id: sub._id, status: "cancelled" }, { $set: { refundStatus: "processing", refundReference: reference, refundAmount: amount, payoutStatus: "held" } });
   try {
     const response = await createRefund({
       transaction: String(order.payment.gatewayTransactionId || order.payment.reference),
