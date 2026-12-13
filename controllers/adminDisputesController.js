@@ -428,6 +428,7 @@ exports.resolveDisputeSplit = asyncHandler(async (req, res) => {
     });
     if (refund.skipped || (refund.status === "failed" && !refund.existing)) {
       await Dispute.updateOne({ _id: id, status: "resolving_split" }, { $set: { status: "open" }, $unset: { resolution: 1 } });
+      await SubOrder.updateOne({ _id: sub._id, disputeLock: true }, { $set: { disputeLock: false, payoutStatus: "held" } });
       throw new HttpError(409, refund.reason || "Paystack did not accept the buyer refund. The seller balance remains held.");
     }
     await Dispute.updateOne(
