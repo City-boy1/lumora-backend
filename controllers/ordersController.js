@@ -592,9 +592,17 @@ exports.confirmReceived = asyncHandler(async (req, res) => {
     (refund.sellerAllocations || []).some((allocation) => String(allocation.subOrder) === String(sub._id))
   );
   const payoutCanBecomeEligible = order.payment?.status === "paid" && sub.status === "delivered" && !activeRefundForThisSeller;
+  const wasAlreadyHeld = sub.payoutStatus === "held";
   const updated = await SubOrder.findOneAndUpdate(
-    { _id: sub._id, buyer: req.user.id, status: "delivered", receivedAt: null, payoutStatus: { $nin: ["held", "queued", "paid"] } },
-    { $set: { receivedAt: now, receivedBy: "buyer", payoutStatus: payoutCanBecomeEligible ? "eligible" : "held" } },
+    {
+      _id: sub._id, buyer: req.user.id, status: "delivered", receivedAt: null,
+      payoutStatus: wasAlreadyHeld ? "held" : { $nin: ["held", "queued", "paid"] },
+    },
+    { $set: {
+      receivedAt: now,
+      receivedBy: "buyer",
+      ...(!wasAlreadyHeld ? { payoutStatus: payoutCanBecomeEligible ? "eligible" : "held" } : {}),
+    } },
     { returnDocument: "after" }
   ).lean();
   if (!updated && !sub.receivedAt) throw new HttpError(409, "This order changed. Refresh and try again.");
