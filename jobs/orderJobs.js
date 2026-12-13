@@ -125,7 +125,7 @@ async function autoAcceptDelivered() {
       .select("payment.status refunds")
       .lean();
     if (order?.payment?.status !== "paid") continue;
-    if (await Dispute.exists({ subOrder: sub._id, status: "open" })) continue;
+    if (await Dispute.exists({ subOrder: sub._id, status: { $in: ["open", "resolving_refund", "resolving_split"] } })) continue;
 
     const activeRefundForThisSeller = (order.refunds || []).some((refund) => ["pending", "processing", "needs_attention", "pending_review"].includes(refund.status) && (refund.sellerAllocations || []).some((allocation) => String(allocation.subOrder) === String(sub._id)));
     const now = new Date();
@@ -158,7 +158,7 @@ async function autoAcceptDelivered() {
 
     // Recheck after the atomic acceptance. If a dispute raced with this job,
     // keep the seller allocation held for review rather than eligible.
-    if (accepted && await Dispute.exists({ subOrder: sub._id, status: "open" })) {
+    if (accepted && await Dispute.exists({ subOrder: sub._id, status: { $in: ["open", "resolving_refund", "resolving_split"] } })) {
       await SubOrder.updateOne(
         { _id: sub._id, payoutStatus: "eligible", receivedBy: "system" },
         { $set: { payoutStatus: "held" } }
@@ -166,11 +166,40 @@ async function autoAcceptDelivered() {
     } else if (accepted) {
       const parent = await orderFor(sub);
       await notifyReceiptAutoAccepted({ order: parent, sub: accepted });
-      // Payout remains admin-initiated from the LUMORA dashboard.
+      try {
+        const { executeSellerPayout } = require("../services/sellerPayoutTransferService");
+        await executeSellerPayout({ orderId: sub.order, subOrderId: accepted._id });
+      } catch (error) {
+        console.error("automatic payout after auto-accept failed:", error.message);
+      }
     }
   }
 }
 
+// Registered-auto payouts are retried/reconciled in the background. This is
+// necessary because Paystack balance availability can lag behind buyer acceptance.
+async function runPayoutAutomation() {
+  const { PAYOUT_MODES, getPayoutMode } = require("../services/payoutMode");
+  if (getPayoutMode() !== PAYOUT_MODES.REGISTERED_AUTO || !/^sk_(test|live)_/.test(process.env.PAYSTACK_SECRET_KEY || "")) return;
+  const { initiateEligibleSellerPayout, retryFailedSellerPayout, reconcileSellerPayout } = require("../services/sellerPayoutTransferService");
+  const candidates = await SubOrder.find({
+    status: "delivered",
+    receivedAt: { $ne: null },
+    disputeLock: { $ne: true },
+    payoutStatus: { $in: ["eligible", "queued", "held"] },
+    payoutTransferStatus: { $in: ["not_started", "failed", "processing", "needs_review", "awaiting_approval"] },
+  }).sort({ receivedAt: 1 }).limit(BATCH).select("_id payoutTransferStatus").lean();
+
+  for (const sub of candidates) {
+    try {
+      if (sub.payoutTransferStatus === "not_started") await initiateEligibleSellerPayout(sub._id);
+      else if (sub.payoutTransferStatus === "failed") await retryFailedSellerPayout(sub._id);
+      else await reconcileSellerPayout(sub._id);
+    } catch (error) {
+      console.error("automatic seller payout reconciliation failed:", String(sub._id), error.message);
+    }
+  }
+}
 
 // Safe to run on several servers at once: every step is an atomic update,
 // so only the run that wins an order cancels it and sends its notifications.
@@ -182,6 +211,7 @@ async function runOrderJobs() {
     await autoCancelStale();
     await expireUnpaidCheckouts();
     await autoAcceptDelivered();
+    await runPayoutAutomation();
   } catch (e) {
     console.error("order jobs failed:", e.message);
   } finally {
