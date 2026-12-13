@@ -10,9 +10,12 @@ const productSchema = new mongoose.Schema(
         size: String,
         stock: { type: Number, required: true, default: 0 },
         price: { type: Number, required: true, min: 0 },
+        imageUrl: { type: String, default: "" },
+        imageIndex: { type: Number, default: null, min: 0 },
       },
     ],
     imgUrl: { type: String, required: true },
+    images: { type: [String], default: [] },
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
