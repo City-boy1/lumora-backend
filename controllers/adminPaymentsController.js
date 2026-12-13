@@ -1092,9 +1092,15 @@ exports.recordManualRefundPaid = asyncHandler(async (req, res) => {
   const failedRefund = (order.refunds || []).find((item) => item.reference === paystackRefundReference && item.status === "failed" && (item.provider || "paystack") === "paystack");
   if (!failedRefund) throw new HttpError(409, "Only a confirmed failed Paystack refund can be replaced manually.");
   if ((order.refunds || []).some((item) => item.replacesReference === paystackRefundReference)) throw new HttpError(409, "This failed Paystack refund already has a manual replacement recorded.");
-  if ((order.refunds || []).some((item) => ["pending", "processing", "needs_attention", "pending_review"].includes(item.status))) {
-    throw new HttpError(409, "Another refund is still active for this order. Reconcile it before recording a manual refund.");
-  }
+  const affectedSubOrders = new Set((failedRefund.sellerAllocations || []).map((allocation) => String(allocation.subOrder)));
+  const activeRefundForSameSeller = (order.refunds || []).some((item) =>
+    ["pending", "processing", "needs_attention", "pending_review"].includes(item.status) &&
+    (item.sellerAllocations || []).some((allocation) => affectedSubOrders.has(String(allocation.subOrder)))
+  );
+  if (activeRefundForSameSeller) throw new HttpError(409, "A refund for the same seller allocation is still active. Reconcile it before recording a manual refund.");
+  const availableRefundBalance = Number(order.payment?.amount ?? order.grandTotal ?? 0) -
+    Number(order.payment?.refundedAmount || 0) - Number(order.payment?.refundReservedAmount || 0);
+  if (failedRefund.amount > availableRefundBalance + 0.005) throw new HttpError(409, "The manual refund exceeds the remaining refundable transaction amount.");
   const [duplicateRefund, duplicatePayout] = await Promise.all([
     ShopOrder.exists({ "refunds.manualReference": manualReference }),
     SubOrder.exists({ payoutTransferReference: manualReference }),
