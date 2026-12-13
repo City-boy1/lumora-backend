@@ -98,10 +98,9 @@ async function refundSellerAllocation(subOrderId, { actorId = null, actorRole = 
     });
     const status = stateOf(response?.status);
     await apply(reference, status, response);
-    await notifyBoth(order, sub, status === "processed" ? "Refund completed" : "Refund started",
-      status === "processed"
-        ? `GHS ${amount.toFixed(2)} for the cancelled ${sub.store?.name || "seller"} order has been returned to your original payment method.`
-        : `A refund of GHS ${amount.toFixed(2)} for the cancelled ${sub.store?.name || "seller"} order has been submitted. Status: ${status.replace(/_/g, " ")}. Other sellers' orders continue normally.`);
+    if (status !== "processed") {
+      await notifyBoth(order, sub, "Refund started", `A refund of GHS ${amount.toFixed(2)} for the ${sub.store?.name || "seller"} order has been submitted. Status: ${status.replace(/_/g, " ")}. Other sellers orders continue normally.`);
+    }
     return { initiated: true, reference, status };
   } catch (error) {
     if (Number(error?.statusCode) >= 400 && Number(error?.statusCode) < 500) {
