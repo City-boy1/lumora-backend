@@ -42,10 +42,10 @@ const removeImageFile = async (imgUrl) => {
 
 // Respond with an error and clean up a newly stored image if validation/save failed.
 const fail = (req, res, status, message) => {
-  if (req.uploadedImageUrl) {
-    void removeImageFile(req.uploadedImageUrl);
-    req.uploadedImageUrl = null;
-  }
+  const uploaded = [...(req.uploadedImageUrls || []), req.uploadedImageUrl].filter(Boolean);
+  for (const url of uploaded) void removeImageFile(url);
+  req.uploadedImageUrls = null;
+  req.uploadedImageUrl = null;
   return res.status(status).json({ message });
 };
 
@@ -82,7 +82,11 @@ const parseVariants = (raw) => {
       return { error: "Every variant needs a whole-number stock quantity" };
     }
 
-    variants.push({ color, size, price, stock });
+    const imageIndex = v?.imageIndex === "" || v?.imageIndex == null ? null : Number(v.imageIndex);
+    if (imageIndex !== null && (!Number.isInteger(imageIndex) || imageIndex < 0)) {
+      return { error: "Choose a valid image for this variant" };
+    }
+    variants.push({ color, size, price, stock, imageIndex });
   }
 
   return { variants };
@@ -141,8 +145,9 @@ const getProducts = async (req, res) => {
     const pageNum = Math.min(Math.max(parseInt(page, 10) || 1, 1), 1000);
     const limitNum = Math.min(Math.max(parseInt(limit, 10) || 12, 1), 48);
  
-    const send = (products, total = products.length) =>
-      res.status(200).json(
+    const send = (products, total = products.length) => {
+      res.set("Cache-Control", "public, max-age=30, s-maxage=120, stale-while-revalidate=300");
+      return res.status(200).json(
         paginated
           ? { products, total, page: pageNum, pages: Math.ceil(total / limitNum) }
           : products
@@ -246,6 +251,7 @@ const getProduct = async (req, res) => {
       return res.status(404).json({ message: "Product not found" });
     }
 
+    res.set("Cache-Control", "public, max-age=30, s-maxage=120, stale-while-revalidate=300");
     return res.status(200).json(product);
   } catch (err) {
     console.error("getProduct:", err);
@@ -280,7 +286,9 @@ const createProduct = async (req, res) => {
 
     const payoutSetupRequired = req.user?.role === "seller" && !(await hasConfirmedSellerPayoutDestination(userId));
 
-    if (!req.file) return fail(req, res, 400, "A product image is required");
+    const uploadedFiles = req.productImages || (req.file ? [req.file] : []);
+    if (!uploadedFiles.length) return fail(req, res, 400, "At least one product image is required.");
+    if (uploadedFiles.length > 4) return fail(req, res, 400, "A product can have up to 4 images.");
 
     const { title, description, category } = req.body;
 
@@ -303,19 +311,32 @@ const createProduct = async (req, res) => {
     const { variants, error } = parseVariants(req.body.variants);
     if (error) return fail(req, res, 400, error);
 
-    const imgUrl = await saveFile({ folder: "products", name: crypto.randomBytes(16).toString("hex"), buffer: req.file.buffer, type: req.file.imageType });
-    req.uploadedImageUrl = imgUrl;
+    const imageUrls = [];
+    req.uploadedImageUrls = imageUrls;
+    for (const file of uploadedFiles) {
+      const url = await saveFile({ folder: "products", name: crypto.randomBytes(16).toString("hex"), buffer: file.buffer, type: file.imageType });
+      imageUrls.push(url);
+    }
+    if (variants.some((variant) => variant.imageIndex !== null && variant.imageIndex >= imageUrls.length)) {
+      return fail(req, res, 400, "A variant references an image that was not uploaded.");
+    }
+    const variantsWithImages = variants.map((variant) => ({
+      ...variant,
+      imageUrl: variant.imageIndex === null ? "" : imageUrls[variant.imageIndex],
+    }));
+    const imgUrl = imageUrls[0];
     const product = await Product.create({
       title: title.trim(),
       description: description.trim(),
       imgUrl,
+      images: imageUrls,
       category: categoryExists._id,
-      variants,
+      variants: variantsWithImages,
       createdBy: userId,
       reviewStatus: "pending",
     });
 
-    req.uploadedImageUrl = null;
+    req.uploadedImageUrls = null;
     await product.populate("category", "name slug");
 
     await notifyProductSubmitted({ product });
@@ -365,21 +386,35 @@ const updateProduct = async (req, res) => {
       variants = parsed.variants;
     }
 
-    // Older products may have been saved without an image.
-    if (!product.imgUrl && !req.file) {
-      return fail(req, res, 400, "Upload a product image");
+    const uploadedFiles = req.productImages || (req.file ? [req.file] : []);
+    if (!product.imgUrl && !uploadedFiles.length) {
+      return fail(req, res, 400, "Upload at least one product image.");
     }
-
-    const oldImage = product.imgUrl;
+    if (uploadedFiles.length > 4) return fail(req, res, 400, "A product can have up to 4 images.");
+    const oldImages = product.images?.length ? [...product.images] : [product.imgUrl].filter(Boolean);
+    let activeImages = product.images?.length ? [...product.images] : [product.imgUrl].filter(Boolean);
 
     if (title !== undefined) product.title = title.trim();
     if (description !== undefined) product.description = description.trim();
     if (categoryId) product.category = categoryId;
-    if (variants) product.variants = variants;
-    if (req.file) {
-      const newImageUrl = await saveFile({ folder: "products", name: crypto.randomBytes(16).toString("hex"), buffer: req.file.buffer, type: req.file.imageType });
-      req.uploadedImageUrl = newImageUrl;
-      product.imgUrl = newImageUrl;
+    if (uploadedFiles.length) {
+      activeImages = [];
+      req.uploadedImageUrls = activeImages;
+      for (const file of uploadedFiles) {
+        const url = await saveFile({ folder: "products", name: crypto.randomBytes(16).toString("hex"), buffer: file.buffer, type: file.imageType });
+        activeImages.push(url);
+      }
+      product.images = activeImages;
+      product.imgUrl = activeImages[0];
+    }
+    if (variants) {
+      if (variants.some((variant) => variant.imageIndex !== null && variant.imageIndex >= activeImages.length)) {
+        return fail(req, res, 400, "A variant references an image that is not in this product gallery.");
+      }
+      product.variants = variants.map((variant) => ({
+        ...variant,
+        imageUrl: variant.imageIndex === null ? "" : activeImages[variant.imageIndex],
+      }));
     }
 
     const wasPending = product.reviewStatus === "pending"; 
@@ -390,8 +425,12 @@ const updateProduct = async (req, res) => {
     product.reviewedAt = null;
 
     await product.save();
-    req.uploadedImageUrl = null;
-    if (req.file && oldImage) await removeImageFile(oldImage);
+    req.uploadedImageUrls = null;
+    if (uploadedFiles.length) {
+      for (const oldImage of oldImages) {
+        if (!activeImages.includes(oldImage)) await removeImageFile(oldImage);
+      }
+    }
 
     const payoutSetupRequired = req.user?.role === "seller" && !(await hasConfirmedSellerPayoutDestination(getUserId(req)));
     await product.populate("category", "name slug");
@@ -416,9 +455,9 @@ const deleteProduct = async (req, res) => {
     const product = await loadManagedProduct(req, res);
     if (!product) return;
 
-    const image = product.imgUrl;
+    const images = product.images?.length ? product.images : [product.imgUrl].filter(Boolean);
     await product.deleteOne();
-    await removeImageFile(image);
+    for (const image of new Set(images)) await removeImageFile(image);
 
     return res.status(200).json({ message: "Product deleted successfully" });
   } catch (err) {
