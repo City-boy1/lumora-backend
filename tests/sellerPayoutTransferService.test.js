@@ -92,8 +92,7 @@ function installMocks() {
 
 test.before(() => {
   process.env.PAYSTACK_SECRET_KEY = "sk_test_unit_test_key";
-  process.env.PAYSTACK_AUTOMATED_PAYOUTS_MODE = "test";
-  process.env.PAYSTACK_AUTOMATED_PAYOUTS_ENABLED = "true";
+  process.env.PAYOUT_MODE = "REGISTERED_AUTO";
   installMocks();
 });
 
@@ -196,9 +195,10 @@ test("a dispute lock prevents a failed payout retry", async () => {
 
 
 test("automated payouts remain disabled unless explicitly enabled", async () => {
-  process.env.PAYSTACK_AUTOMATED_PAYOUTS_ENABLED = "false";
-  const result = await service.initiateEligibleSellerPayout(sub._id);
-  assert.equal(result.skipped, true);
+  process.env.PAYOUT_MODE = "STARTER_PIN";
+  const result = await service.executeSellerPayout({ orderId: sub.order, subOrderId: sub._id });
+  assert.equal(result.manualRequired, true);
+  assert.match(result.reason, /Starter businesses cannot use Transfers/);
   assert.equal(initiateCount, 0);
-  process.env.PAYSTACK_AUTOMATED_PAYOUTS_ENABLED = "true";
+  process.env.PAYOUT_MODE = "REGISTERED_AUTO";
 });
