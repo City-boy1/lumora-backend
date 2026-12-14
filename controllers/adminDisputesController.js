@@ -245,8 +245,27 @@ exports.resolveDispute = asyncHandler(async (req, res) => {
 
   let refund = null;
   if (status === "resolved_refund") {
-    refund = await refundSellerAllocation(sub._id, { amount: refundAmount, allowDisputeResolution: true, actorId: req.user.id, actorRole: "admin", reason: note.trim() });
-    if (refund.skipped) throw new HttpError(409, refund.reason || "The refund could not be prepared.");
+    try {
+      refund = await refundSellerAllocation(sub._id, { amount: refundAmount, allowDisputeResolution: true, actorId: req.user.id, actorRole: "admin", reason: note.trim() });
+      if (refund.skipped) {
+        // The financial action did not start. Re-open the dispute so an admin
+        // can correct the issue and make a fresh decision; never leave a
+        // "resolved" dispute with no refund record.
+        await Dispute.updateOne(
+          { _id: dispute._id, status: "resolved_refund", "resolution.decidedAt": dispute.resolution.decidedAt },
+          { $set: { status: "open", resolvedBy: null, resolvedAt: null, resolution: { outcome: "", refundAmount: 0, returnRequired: false, returnDirection: "none", returnNote: "", decidedAt: null } } }
+        );
+        throw new HttpError(409, refund.reason || "The refund could not be prepared. The dispute has been reopened.");
+      }
+    } catch (error) {
+      if (!(error instanceof HttpError)) {
+        await Dispute.updateOne(
+          { _id: dispute._id, status: "resolved_refund", "resolution.decidedAt": dispute.resolution.decidedAt },
+          { $set: { status: "open", resolvedBy: null, resolvedAt: null, resolution: { outcome: "", refundAmount: 0, returnRequired: false, returnDirection: "none", returnNote: "", decidedAt: null } } }
+        );
+      }
+      throw error;
+    }
   } else if (["resolved_no_action", "closed"].includes(status)) {
     const hasOtherOpenDispute = await Dispute.exists({ subOrder: sub._id, status: { $in: ["open", "resolving_refund"] } });
     const activeRefundForSeller = (order.refunds || []).some((item) =>
