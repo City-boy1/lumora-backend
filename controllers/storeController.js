@@ -1,6 +1,7 @@
 const mongoose = require("mongoose");
 const Store = require("../models/store");
 const UserSettings = require("../models/settings");
+const User = require("../models/user");
 const { HttpError, asyncHandler, requireText, actorId } = require("../utils/validate");
 const { saveLogo, removeStoredLogo } = require("../middleware/uploadLogo");
 
@@ -92,7 +93,7 @@ exports.getPublicStore = asyncHandler(async (req, res) => {
   const Product = mongoose.model("Product");
   const approved = { createdBy: store.owner, reviewStatus: "approved" };
 
-  const [products, ratingRows] = await Promise.all([
+  const [products, ratingRows, owner, productCount] = await Promise.all([
     Product.find(approved)
       .select("title imgUrl images variants ratingAverage ratingCount category createdAt")
       .sort({ createdAt: -1, _id: -1 })
@@ -107,9 +108,12 @@ exports.getPublicStore = asyncHandler(async (req, res) => {
           _id: null,
           weighted: { $sum: { $multiply: [{ $ifNull: ["$ratingAverage", 0] }, { $ifNull: ["$ratingCount", 0] }] } },
           ratingCount: { $sum: { $ifNull: ["$ratingCount", 0] } },
+          productCount: { $sum: 1 },
         },
       },
     ]),
+    User.findById(store.owner).select("name").lean(),
+    Product.countDocuments(approved),
   ]);
 
   const ratingCount = ratingRows[0]?.ratingCount || 0;
@@ -122,6 +126,9 @@ exports.getPublicStore = asyncHandler(async (req, res) => {
       logo: store.logo || "",
       address: store.address || "",
       description: store.description || "",
+      ownerName: owner?.name || "Independent seller",
+      createdAt: store.createdAt,
+      productCount,
     },
     // Whitelisted fields only (no createdBy, review fields or other internals), with the store name
     // attached because the product card shows it.
