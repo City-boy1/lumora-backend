@@ -2,7 +2,7 @@ const fs = require("fs/promises");
 const path = require("path");
 const crypto = require("crypto");
 
-const driver = (process.env.STORAGE_DRIVER || "local").toLowerCase();
+const driver = (process.env.STORAGE_DRIVER || (process.env.NODE_ENV === "production" ? "cloudinary" : "local")).toLowerCase();
 const isProd = process.env.NODE_ENV === "production";
 const UPLOAD_ROOT = path.join(__dirname, "..", "uploads");
 const MIME = { png: "image/png", jpg: "image/jpeg", webp: "image/webp" };
@@ -86,13 +86,15 @@ async function saveFile({ folder, name, buffer, type }) {
     const { cloudName, apiKey, apiSecret } = cloudinaryConfig();
     const timestamp = Math.floor(Date.now() / 1000);
     const cloudFolder = `lumora/${folder}`;
-    const params = { folder: cloudFolder, public_id: name, timestamp };
+    const transformation = "c_limit,w_1600,q_auto:good";
+    const params = { folder: cloudFolder, public_id: name, timestamp, transformation };
     const form = new FormData();
     form.append("file", new Blob([buffer], { type: MIME[type] }), `${name}.${type}`);
     form.append("api_key", apiKey);
     form.append("folder", cloudFolder);
     form.append("public_id", name);
     form.append("timestamp", String(timestamp));
+    form.append("transformation", transformation);
     form.append("signature", cloudinarySignature(params, apiSecret));
 
     const response = await fetch(`https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/image/upload`, {
