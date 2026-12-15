@@ -124,7 +124,7 @@ async function sellerSummary(userId) {
 
   const [
     newOrders, toShip, pendingReview, rejected,
-    lowStockAgg, revenueAgg, recentSubs, salesAgg, statusAgg, topAgg,
+    lowStockAgg, revenueAgg, recentSubs, salesAgg, statusAgg, topAgg, payoutAgg,
   ] = await Promise.all([
     SubOrder.countDocuments({ seller, status: "placed" }),
     SubOrder.countDocuments({ seller, status: { $in: ["confirmed", "packed"] } }),
@@ -174,6 +174,10 @@ async function sellerSummary(userId) {
       { $sort: { units: -1, title: 1 } },
       { $limit: 5 },
     ]),
+    SubOrder.aggregate([
+      { $match: { seller } },
+      { $group: { _id: "$payoutStatus", amount: { $sum: "$sellerAmount" }, count: { $sum: 1 } } },
+    ]),
   ]);
 
   const [orders, buyers] = await Promise.all([
@@ -183,8 +187,12 @@ async function sellerSummary(userId) {
   const orderBy = new Map(orders.map((o) => [String(o._id), o]));
   const buyerBy = new Map(buyers.map((u) => [String(u._id), u.name]));
   const statusBy = new Map(statusAgg.map((r) => [r._id, r.count]));
+  const payoutBy = new Map(payoutAgg.map((r) => [r._id, r]));
 
   const low = lowStockAgg[0] || { count: [], list: [] };
+  const readyPayout = (payoutBy.get("eligible")?.amount || 0) + (payoutBy.get("queued")?.amount || 0);
+  const heldPayout = payoutBy.get("held")?.amount || 0;
+  const paidOut = payoutBy.get("paid")?.amount || 0;
 
   return {
     stats: {
@@ -194,6 +202,9 @@ async function sellerSummary(userId) {
       pendingReview,
       rejected,
       revenueMonth: round(revenueAgg[0]?.total),
+      readyPayout: round(readyPayout),
+      heldPayout: round(heldPayout),
+      paidOut: round(paidOut),
     },
     lowStock: low.list,
     recentSales: recentSubs.map((s) => ({
@@ -275,7 +286,7 @@ async function adminSummary() {
 // Short, private process cache for read-only dashboard summaries. Keys include the
 // authenticated user so buyer/seller data is never shared between accounts.
 // A single in-flight promise collapses simultaneous requests from multiple tabs.
-const SUMMARY_TTL_MS = 30 * 1000;
+const SUMMARY_TTL_MS = 60 * 1000;
 const SUMMARY_CACHE_MAX = 500;
 const summaryCache = new Map();
 const summaryInflight = new Map();
