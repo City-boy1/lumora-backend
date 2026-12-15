@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const Product = require("../models/product");
-const { parseVariants } = require("../controllers/productControllers");
+const { parseVariants, parseSpecifications } = require("../controllers/productControllers");
 
 test("product schema stores a gallery and optional image on each variant", () => {
   assert.ok(Product.schema.path("images"));
@@ -47,4 +47,34 @@ test("category-defined optional attributes may be omitted", () => {
   const result = parseVariants([{ attributes: { storage: "128GB" }, price: 100, stock: 1 }], definitions);
   assert.equal(result.error, undefined);
   assert.deepEqual(result.variants[0].attributes, { storage: "128GB" });
+});
+
+
+test("product schema stores optional product specifications", () => {
+  assert.ok(Product.schema.path("specifications"));
+  const specificationSchema = Product.schema.path("specifications").schema;
+  assert.ok(specificationSchema.path("label"));
+  assert.ok(specificationSchema.path("value"));
+});
+
+test("specification parser trims valid names and values and ignores blank rows", () => {
+  const result = parseSpecifications(JSON.stringify([
+    { label: " Material ", value: " Genuine leather " },
+    { label: "", value: "" },
+  ]));
+  assert.equal(result.error, undefined);
+  assert.deepEqual(result.specifications, [{ label: "Material", value: "Genuine leather" }]);
+});
+
+test("specification parser rejects incomplete and duplicate entries", () => {
+  assert.match(parseSpecifications([{ label: "Material", value: "" }]).error, /both the name and value/);
+  assert.match(parseSpecifications([{ label: "Material", value: "Cotton" }, { label: "material", value: "Linen" }]).error, /unique/);
+});
+
+test("specification parser enforces the 20-item limit and safe field lengths", () => {
+  const tooMany = Array.from({ length: 21 }, (_, index) => ({ label: `Spec ${index}`, value: "Value" }));
+  assert.match(parseSpecifications(tooMany).error, /20/);
+  const result = parseSpecifications([{ label: "L".repeat(100), value: "V".repeat(200) }]);
+  assert.equal(result.specifications[0].label.length, 60);
+  assert.equal(result.specifications[0].value.length, 180);
 });
