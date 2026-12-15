@@ -175,7 +175,7 @@ async function sellerSummary(userId) {
       { $limit: 5 },
     ]),
     SubOrder.aggregate([
-      { $match: { seller } },
+      { $match: { seller, status: { $ne: "cancelled" } } },
       { $group: { _id: "$payoutStatus", amount: { $sum: "$sellerAmount" }, count: { $sum: 1 } } },
     ]),
   ]);
@@ -240,8 +240,8 @@ async function adminSummary() {
       ]),
       Product.aggregate([{ $group: { _id: "$reviewStatus", count: { $sum: 1 } } }]),
       Dispute.countDocuments({ status: { $in: ["open", "resolving_refund", "resolving_split"] } }),
-      SubOrder.countDocuments({ payoutStatus: { $in: ["eligible", "queued"] } }),
-      SubOrder.countDocuments({ payoutStatus: "held" }),
+      SubOrder.countDocuments({ status: { $ne: "cancelled" }, payoutStatus: { $in: ["eligible", "queued"] } }),
+      SubOrder.countDocuments({ status: { $ne: "cancelled" }, payoutStatus: "held" }),
       ShopOrder.countDocuments({ refunds: { $elemMatch: { status: { $in: ["needs_attention", "pending_review", "failed"] } } } }),
       SellerPayoutDestination.countDocuments({ $or: [{ status: "pending_verification" }, { status: "rejected" }, { recipientRegistrationStatus: "needs_review" }] }),
       Store.countDocuments({ status: "active" }),
