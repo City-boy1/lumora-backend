@@ -3,6 +3,9 @@ const Product = require("../models/product");
 const User = require("../models/user");
 const ShopOrder = require("../models/shopOrder");
 const SubOrder = require("../models/subOrder");
+const Dispute = require("../models/dispute");
+const SellerPayoutDestination = require("../models/sellerPayoutDestination");
+const Store = require("../models/store");
 const { asyncHandler } = require("../utils/validate");
 
 const LOW_STOCK_LIMIT = 5;
@@ -213,7 +216,7 @@ async function adminSummary() {
   const since14 = new Date(`${days[0]}T00:00:00.000Z`);
   const since7 = new Date(Date.now() - 7 * DAY);
 
-  const [pendingProducts, totalProducts, newUsers7d, totalOrders, pending, ordersAgg, statusAgg] =
+  const [pendingProducts, totalProducts, newUsers7d, totalOrders, pending, ordersAgg, statusAgg, openDisputes, pendingPayouts, heldPayouts, refundsNeedingAttention, payoutSetupNeeded, activeStores, suspendedStores, paidAgg] =
     await Promise.all([
       Product.countDocuments({ reviewStatus: "pending" }),
       Product.countDocuments({}),
@@ -225,6 +228,17 @@ async function adminSummary() {
         { $group: { _id: dayGroup, orders: { $sum: 1 } } },
       ]),
       Product.aggregate([{ $group: { _id: "$reviewStatus", count: { $sum: 1 } } }]),
+      Dispute.countDocuments({ status: { $in: ["open", "resolving_refund", "resolving_split"] } }),
+      SubOrder.countDocuments({ payoutStatus: { $in: ["eligible", "queued"] } }),
+      SubOrder.countDocuments({ payoutStatus: "held" }),
+      ShopOrder.countDocuments({ refunds: { $elemMatch: { status: { $in: ["needs_attention", "pending_review", "failed"] } } } }),
+      SellerPayoutDestination.countDocuments({ $or: [{ status: "pending_verification" }, { status: "rejected" }, { recipientRegistrationStatus: "needs_review" }] }),
+      Store.countDocuments({ status: "active" }),
+      Store.countDocuments({ status: "suspended" }),
+      ShopOrder.aggregate([
+        { $match: { "payment.status": "paid" } },
+        { $group: { _id: null, count: { $sum: 1 }, gross: { $sum: "$grandTotal" } } },
+      ]),
     ]);
 
   const sellers = await User.find({ _id: { $in: pending.map((p) => p.createdBy) } }).select("name").lean();
@@ -232,7 +246,13 @@ async function adminSummary() {
   const statusBy = new Map(statusAgg.map((r) => [r._id, r.count]));
 
   return {
-    stats: { pendingProducts, totalProducts, newUsers7d, totalOrders },
+    stats: {
+      pendingProducts, totalProducts, newUsers7d, totalOrders,
+      openDisputes, pendingPayouts, heldPayouts, refundsNeedingAttention,
+      payoutSetupNeeded, activeStores, suspendedStores,
+      paidOrders: paidAgg[0]?.count || 0,
+      paidVolume: round(paidAgg[0]?.gross || 0),
+    },
     pending: pending.map((p) => ({
       _id: p._id,
       title: p.title,
@@ -252,11 +272,43 @@ async function adminSummary() {
 
 /* ---------- GET /api/dashboard/summary ---------- */
 
-exports.getSummary = asyncHandler(async (req, res) => {
-  res.set("Cache-Control", "no-store");
-  const { role, id } = req.user; // role is the database value (allowedRoles)
+// Short, private process cache for read-only dashboard summaries. Keys include the
+// authenticated user so buyer/seller data is never shared between accounts.
+// A single in-flight promise collapses simultaneous requests from multiple tabs.
+const SUMMARY_TTL_MS = 30 * 1000;
+const SUMMARY_CACHE_MAX = 500;
+const summaryCache = new Map();
+const summaryInflight = new Map();
 
-  if (role === "admin") return res.status(200).json(await adminSummary());
-  if (role === "seller") return res.status(200).json(await sellerSummary(id));
-  return res.status(200).json(await buyerSummary(id));
+async function cachedSummary(key, load) {
+  const now = Date.now();
+  const cached = summaryCache.get(key);
+  if (cached && cached.expiresAt > now) return cached.value;
+  if (summaryInflight.has(key)) return summaryInflight.get(key);
+
+  const pending = load().then((value) => {
+    summaryCache.set(key, { value, expiresAt: Date.now() + SUMMARY_TTL_MS });
+    if (summaryCache.size > SUMMARY_CACHE_MAX) {
+      for (const [cacheKey, entry] of summaryCache) {
+        if (entry.expiresAt <= Date.now() || summaryCache.size > SUMMARY_CACHE_MAX) summaryCache.delete(cacheKey);
+      }
+    }
+    return value;
+  }).finally(() => summaryInflight.delete(key));
+
+  summaryInflight.set(key, pending);
+  return pending;
+}
+
+exports.getSummary = asyncHandler(async (req, res) => {
+  // Never let a shared CDN cache user-specific dashboard data.
+  res.set("Cache-Control", "private, no-store");
+  const { role, id } = req.user;
+  const key = `${role}:${String(id)}`;
+  const summary = await cachedSummary(key, () => {
+    if (role === "admin") return adminSummary();
+    if (role === "seller") return sellerSummary(id);
+    return buyerSummary(id);
+  });
+  return res.status(200).json(summary);
 });
