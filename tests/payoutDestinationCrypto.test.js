@@ -25,7 +25,7 @@ test("payout encryption detects tampering", () => {
   process.env.SELLER_PAYOUT_ENCRYPTION_KEY = Buffer.alloc(32, 11).toString("hex");
   const encrypted = cryptoModule.encrypt("private");
   const parts = encrypted.split(":");
-  parts[2] = `${parts[2][0] === "A" ? "B" : "A"}${parts[2].slice(1)}`;
+  parts[2] = `${parts[2][0].toLowerCase() === "a" ? "b" : "a"}${parts[2].slice(1)}`;
   assert.throws(() => cryptoModule.decrypt(parts.join(":")));
 });
 
