@@ -28,8 +28,10 @@ test("Cloudinary upload signs required parameters and returns the durable URL", 
     const timestamp = form.get("timestamp");
     const folder = form.get("folder");
     const publicId = form.get("public_id");
-    const signed = "folder=" + folder + "&public_id=" + publicId + "&timestamp=" + timestamp + "test-api-secret";
+    const transformation = form.get("transformation");
+    const signed = "folder=" + folder + "&public_id=" + publicId + "&timestamp=" + timestamp + "&transformation=" + transformation + "test-api-secret";
     assert.equal(form.get("signature"), crypto.createHash("sha1").update(signed).digest("hex"));
+    assert.equal(transformation, "c_limit,w_1600,q_auto:good");
     return {
       ok: true,
       json: async () => ({
