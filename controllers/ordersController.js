@@ -681,7 +681,7 @@ exports.reportProblem = asyncHandler(async (req, res) => {
     throw new HttpError(409, `The ${CONFIRM_WINDOW_DAYS}-day window to report a problem has passed.`);
   }
 
-  // Every check passed: only now are files written to disk.
+  // Every check passed: only now are evidence files sent to durable object storage.
   const images = await saveDisputePhotos(req);
 
   // Atomically reserve this seller allocation for dispute handling before
