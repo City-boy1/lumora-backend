@@ -57,6 +57,31 @@ const fail = (req, res, status, message) => {
   return res.status(status).json({ message });
 };
 
+const parseSpecifications = (raw) => {
+  if (raw === undefined || raw === null || raw === "") return { specifications: [] };
+  let parsed = raw;
+  if (typeof raw === "string") {
+    try { parsed = JSON.parse(raw); }
+    catch { return { error: "Product specifications contain invalid JSON" }; }
+  }
+  if (!Array.isArray(parsed) || parsed.length > 20) {
+    return { error: "Add no more than 20 product specifications" };
+  }
+  const seen = new Set();
+  const specifications = [];
+  for (const item of parsed) {
+    const label = typeof item?.label === "string" ? item.label.trim().slice(0, 60) : "";
+    const value = typeof item?.value === "string" ? item.value.trim().slice(0, 180) : "";
+    if (!label && !value) continue;
+    if (!label || !value) return { error: "Complete both the name and value for each specification" };
+    const key = label.toLowerCase();
+    if (seen.has(key)) return { error: "Specification names must be unique" };
+    seen.add(key);
+    specifications.push({ label, value });
+  }
+  return { specifications };
+};
+
 const parseVariants = (raw, allowedAttributes = []) => {
   let parsed = raw;
   if (typeof raw === "string") {
@@ -443,6 +468,8 @@ const createProduct = async (req, res) => {
 
     const { variants, error } = parseVariants(req.body.variants, categoryExists.variantAttributes);
     if (error) return fail(req, res, 400, error);
+    const parsedSpecifications = parseSpecifications(req.body.specifications);
+    if (parsedSpecifications.error) return fail(req, res, 400, parsedSpecifications.error);
 
     const imageUrls = [];
     req.uploadedImageUrls = imageUrls;
@@ -461,6 +488,7 @@ const createProduct = async (req, res) => {
     const product = await Product.create({
       title: title.trim(),
       description: description.trim(),
+      specifications: parsedSpecifications.specifications,
       imgUrl,
       images: imageUrls,
       category: categoryExists._id,
@@ -510,6 +538,12 @@ const updateProduct = async (req, res) => {
         return fail(req, res, 400, "The selected category does not exist");
       }
       categoryId = categoryExists._id;
+    }
+
+    if (req.body.specifications !== undefined) {
+      const parsedSpecifications = parseSpecifications(req.body.specifications);
+      if (parsedSpecifications.error) return fail(req, res, 400, parsedSpecifications.error);
+      product.specifications = parsedSpecifications.specifications;
     }
 
     let variants;
@@ -618,4 +652,5 @@ module.exports = {
   updateProduct,
   deleteProduct,
   parseVariants,
+  parseSpecifications,
 };
