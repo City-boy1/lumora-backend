@@ -93,7 +93,7 @@ exports.getPublicStore = asyncHandler(async (req, res) => {
   const Product = mongoose.model("Product");
   const approved = { createdBy: store.owner, reviewStatus: "approved" };
 
-  const [products, ratingRows, owner, productCount] = await Promise.all([
+  const [products, ratingRows, owner] = await Promise.all([
     Product.find(approved)
       .select("title imgUrl images variants ratingAverage ratingCount category createdAt")
       .sort({ createdAt: -1, _id: -1 })
@@ -113,10 +113,10 @@ exports.getPublicStore = asyncHandler(async (req, res) => {
       },
     ]),
     User.findById(store.owner).select("name").lean(),
-    Product.countDocuments(approved),
   ]);
 
   const ratingCount = ratingRows[0]?.ratingCount || 0;
+  const productCount = ratingRows[0]?.productCount || 0;
   const ratingAverage = ratingCount ? Math.round((ratingRows[0].weighted / ratingCount) * 10) / 10 : 0;
 
   res.json({
