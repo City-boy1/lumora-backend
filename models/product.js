@@ -11,10 +11,19 @@ const productVariantSchema = new mongoose.Schema({
   imageIndex: { type: Number, default: null, min: 0 },
 });
 
+const productSpecificationSchema = new mongoose.Schema(
+  {
+    label: { type: String, required: true, trim: true, maxlength: 60 },
+    value: { type: String, required: true, trim: true, maxlength: 180 },
+  },
+  { _id: false }
+);
+
 const productSchema = new mongoose.Schema(
   {
     title: { type: String, required: true, trim: true, maxlength: 120 },
     description: { type: String, default: "" },
+    specifications: { type: [productSpecificationSchema], default: [], validate: [(items) => items.length <= 20, "A product can have up to 20 specifications"] },
     variants: { type: [productVariantSchema], validate: [(v) => v.length > 0, "At least one price and stock option is required"] },
     minPrice: { type: Number, default: 0, min: 0 },
     maxPrice: { type: Number, default: 0, min: 0 },
