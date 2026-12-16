@@ -203,7 +203,7 @@ async function runPayoutAutomation() {
     receivedAt: { $ne: null },
     disputeLock: { $ne: true },
     payoutStatus: { $in: ["eligible", "queued", "held"] },
-    payoutTransferStatus: { $in: ["not_started", "failed", "processing", "needs_review", "awaiting_approval"] },
+    payoutTransferStatus: { $in: ["not_started", "failed", "initiating", "processing", "needs_review", "awaiting_approval"] },
   }).sort({ receivedAt: 1 }).limit(BATCH).select("_id payoutTransferStatus").lean();
 
   for (const sub of candidates) {
