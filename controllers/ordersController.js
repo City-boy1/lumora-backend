@@ -433,8 +433,8 @@ exports.createOrder = asyncHandler(async (req, res) => {
       orderObj.payment.initializationStatus = "failed";
     }
 
-    // 8. Clear the saved cart (best effort: the order already exists)
-    await quiet(ShoppingCart.updateOne({ user: buyerId }, { $set: { lines: [] } }));
+    // Keep cart lines until Paystack confirms payment. The payment reconciler
+    // removes only the purchased quantities and preserves subsequent cart edits.
 
     // Stock notifications may be sent when the reservation is made.
     // Order notifications are sent only after Paystack verifies payment.
