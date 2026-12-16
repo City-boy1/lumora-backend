@@ -5,11 +5,32 @@ const SellerPayoutDestination = require("../models/sellerPayoutDestination");
 const Dispute = require("../models/dispute");
 const { verifyPayment, verifyWebhookSignature, startPayment, createReference, fetchTransferRecipient } = require("../services/paymentService");
 const User = require("../models/user");
+const ShoppingCart = require("../models/cart");
 const { notifyOrderPlaced } = require("../utils/orderNotify");
 const { HttpError, asyncHandler } = require("../utils/validate");
 
 function amountInPesewas(value) {
   return Math.round(Number(value) * 100);
+}
+
+
+async function clearPurchasedCart(order, subOrders) {
+  const cart = await ShoppingCart.findOne({ user: order.buyer }).lean();
+  if (!cart?.lines?.length) return;
+  const remaining = new Map();
+  for (const sub of subOrders) for (const item of (sub.items || [])) {
+    const key = `${String(item.product)}:${String(item.variant || "")}`;
+    remaining.set(key, (remaining.get(key) || 0) + Math.max(0, Number(item.quantity) || 0));
+  }
+  const lines = [];
+  for (const line of cart.lines) {
+    const key = `${String(line.productId)}:${String(line.variantId || "")}`;
+    const remove = Math.min(Math.max(0, Number(line.quantity) || 0), remaining.get(key) || 0);
+    const left = Math.max(0, Number(line.quantity) - remove);
+    remaining.set(key, Math.max(0, (remaining.get(key) || 0) - remove));
+    if (left > 0) lines.push({ ...line, quantity: left });
+  }
+  await ShoppingCart.updateOne({ _id: cart._id, updatedAt: cart.updatedAt }, { $set: { lines } });
 }
 
 async function markPaid(reference, verified) {
@@ -61,6 +82,7 @@ async function markPaid(reference, verified) {
       { $set: { sellerAmount, platformFee, payoutStatus } }
     );
   }
+  await clearPurchasedCart(order, await SubOrder.find({ order: order._id }).select("items").lean());
   const cancelledSubs = subs.filter((sub) => sub.status === "cancelled");
   if (cancelledSubs.length) {
     const { refundCancelledSellerOrder } = require("../services/sellerOrderRefundService");
@@ -271,3 +293,7 @@ exports.transferApproval = async (req, res) => {
     return res.status(400).json({});
   }
 };
+
+
+// Scheduled reconciliation backstop for missed webhook/browser callbacks.
+exports.markPaid = markPaid;
