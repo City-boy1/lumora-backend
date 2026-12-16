@@ -3,7 +3,7 @@ const ShopOrder = require("../models/shopOrder");
 const SubOrder = require("../models/subOrder");
 const SellerPayoutDestination = require("../models/sellerPayoutDestination");
 const crypto = require("crypto");
-const { createRefund, retryRefund, listRefundBanks, resolveBankAccount, fetchRefundByReference, fetchRefundById, fetchRefundsForTransaction, verifySellerTransfer } = require("../services/paymentService");
+const { createRefund, retryRefund, listRefundBanks, resolveBankAccount, fetchRefundByReference, fetchRefundById, fetchRefundsForTransaction, verifySellerTransfer, verifyPayment } = require("../services/paymentService");
 const { asyncHandler, oneOf, parsePage, optionalQueryText, escapeRegex } = require("../utils/validate");
 const { buildRefundAllocation } = require("../services/refundAllocation");
 const { PAYOUT_MODES, getPayoutMode } = require("../services/payoutMode");
@@ -237,7 +237,72 @@ exports.listPaymentOversight = asyncHandler(async (req, res) => {
 });
 
 
-// GET /api/admin/payments/:id — complete, read-only transaction detail.
+
+/**
+ * Reconcile an uncertain buyer payment from Paystack's source of truth.
+ * This action never assumes a timeout or browser exit means payment failed.
+ */
+exports.reconcileBuyerPayment = asyncHandler(async (req, res) => {
+  const id = requireObjectId(req.params.id, "order id");
+  const order = await ShopOrder.findById(id).select("orderNumber buyer payment orderStatus").lean();
+  if (!order) throw new HttpError(404, "Order not found.");
+  if (order.payment?.status === "paid") return res.json({ ok: true, paymentStatus: "paid", message: "Payment is already confirmed." });
+  if (!["pending", "cancelled"].includes(order.payment?.status) || !order.payment?.reference) {
+    throw new HttpError(409, "Only a pending or expired Paystack payment can be reconciled.");
+  }
+
+  let verified;
+  try {
+    verified = await verifyPayment(order.payment.reference);
+  } catch (error) {
+    if (Number(error?.statusCode) !== 404) throw new HttpError(503, "Paystack could not be reached. No order or stock status was changed; try reconciliation again.");
+    verified = { status: "not_found" };
+  }
+
+  const providerStatus = String(verified?.status || "").toLowerCase();
+  if (providerStatus === "success") {
+    const { markPaid } = require("./paymentController");
+    const paid = await markPaid(order.payment.reference, verified);
+    if (!paid) throw new HttpError(409, "Paystack reported success, but the amount, currency or reference did not match. This transaction needs manual investigation; no payout was released.");
+    await logAudit(req, { action: "buyer_payment_reconciled", targetType: "order", targetId: id, targetLabel: order.orderNumber, reason: "Payment confirmed directly against Paystack." });
+    return res.json({ ok: true, paymentStatus: "paid", message: "Paystack confirmed payment. The order is now held for fulfilment." });
+  }
+
+  if (["failed", "abandoned", "not_found"].includes(providerStatus)) {
+    const { cancelSubOrder } = require("../services/cancelService");
+    const subs = await SubOrder.find({ order: id, status: { $ne: "cancelled" } }).select("_id status").lean();
+    for (const sub of subs) {
+      await cancelSubOrder({
+        filter: { _id: sub._id, order: id, status: sub.status },
+        role: "system",
+        actorId: null,
+        reason: "Paystack confirmed that checkout was not completed; reserved stock was released.",
+        sellerFault: false,
+      });
+    }
+    const remaining = await SubOrder.countDocuments({ order: id, status: { $ne: "cancelled" } });
+    if (remaining === 0) {
+      await ShopOrder.updateOne(
+        { _id: id, "payment.status": { $in: ["pending", "cancelled"] } },
+        { $set: { "payment.status": "cancelled", "payment.initializationStatus": "failed", orderStatus: "CANCELLED" } }
+      );
+    }
+    await logAudit(req, { action: "buyer_payment_reconciled_unpaid", targetType: "order", targetId: id, targetLabel: order.orderNumber, reason: `Paystack returned ${providerStatus}; unpaid checkout was closed and reserved stock released.` });
+    return res.json({ ok: true, paymentStatus: "cancelled", providerStatus, message: "Paystack confirmed no successful payment. The unpaid checkout is closed and reserved stock has been released." });
+  }
+
+  // pending/ongoing/unknown is deliberately not cancelled: releasing stock or
+  // retrying with a new reference here could create an oversell or double charge.
+  return res.status(202).json({
+    ok: true,
+    paymentStatus: order.payment?.status || "pending",
+    providerStatus: providerStatus || "unknown",
+    message: "Paystack has not reached a final result. Keep this order pending and reconcile again later; do not create a replacement charge.",
+  });
+});
+
+
+// GET /api/admin/payments/:id — complete transaction detail.
 exports.getPaymentDetail = asyncHandler(async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.id)) throw new HttpError(404, "Transaction not found");
   const order = await ShopOrder.findById(req.params.id)
