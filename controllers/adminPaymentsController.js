@@ -281,12 +281,16 @@ exports.reconcileBuyerPayment = asyncHandler(async (req, res) => {
       });
     }
     const remaining = await SubOrder.countDocuments({ order: id, status: { $ne: "cancelled" } });
-    if (remaining === 0) {
-      await ShopOrder.updateOne(
-        { _id: id, "payment.status": { $in: ["pending", "cancelled"] } },
-        { $set: { "payment.status": "cancelled", "payment.initializationStatus": "failed", orderStatus: "CANCELLED" } }
-      );
+    if (remaining > 0) {
+      return res.status(202).json({
+        ok: true, paymentStatus: "pending", providerStatus,
+        message: "Paystack reports no successful payment, but some seller reservations still need to close. Reconcile again shortly; do not start another payment.",
+      });
     }
+    await ShopOrder.updateOne(
+      { _id: id, "payment.status": { $in: ["pending", "cancelled"] } },
+      { $set: { "payment.status": "cancelled", "payment.initializationStatus": "failed", orderStatus: "CANCELLED" } }
+    );
     await logAudit(req, { action: "buyer_payment_reconciled_unpaid", targetType: "order", targetId: id, targetLabel: order.orderNumber, reason: `Paystack returned ${providerStatus}; unpaid checkout was closed and reserved stock released.` });
     return res.json({ ok: true, paymentStatus: "cancelled", providerStatus, message: "Paystack confirmed no successful payment. The unpaid checkout is closed and reserved stock has been released." });
   }
