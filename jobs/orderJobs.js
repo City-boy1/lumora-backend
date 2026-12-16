@@ -112,6 +112,16 @@ async function expireUnpaidCheckouts() {
         sellerFault: false,
       });
     }
+    // Close the parent payment session too. The buyer must not be offered the
+    // old hosted link again after stock was released. A genuinely late Paystack
+    // success is still accepted by markPaid() and routed into refund handling.
+    const remaining = await SubOrder.countDocuments({ order: order._id, status: { $ne: "cancelled" } });
+    if (remaining === 0) {
+      await ShopOrder.updateOne(
+        { _id: order._id, "payment.status": "pending" },
+        { $set: { "payment.status": "cancelled", "payment.initializationStatus": "failed", orderStatus: "CANCELLED" } }
+      );
+    }
   }
 }
 
@@ -213,13 +223,19 @@ async function runOrderJobs() {
   if (running) return;
   running = true;
   try {
-    await autoApproveRequests();
-    await autoCancelStale();
-    await expireUnpaidCheckouts();
-    await autoAcceptDelivered();
-    await runPayoutAutomation();
-  } catch (e) {
-    console.error("order jobs failed:", e.message);
+    // Isolate job failures: one broken queue must not prevent unrelated
+    // payment reconciliation, expiry, delivery acceptance or payout recovery.
+    const tasks = [
+      ["auto-approve cancellation requests", autoApproveRequests],
+      ["auto-cancel stale seller orders", autoCancelStale],
+      ["expire/reconcile unpaid checkouts", expireUnpaidCheckouts],
+      ["auto-accept delivered orders", autoAcceptDelivered],
+      ["seller payout automation", runPayoutAutomation],
+    ];
+    for (const [label, task] of tasks) {
+      try { await task(); }
+      catch (error) { console.error(`order job failed (${label}):`, error.message); }
+    }
   } finally {
     running = false;
   }
