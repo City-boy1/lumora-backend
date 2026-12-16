@@ -86,7 +86,13 @@ async function expireUnpaidCheckouts() {
     let definitelyUnpaid = false;
     try {
       verified = await verifyPayment(order.payment.reference);
-      definitelyUnpaid = ["failed", "abandoned"].includes(String(verified?.status || "").toLowerCase());
+      const providerStatus = String(verified?.status || "").toLowerCase();
+      if (providerStatus === "success") {
+        const { markPaid } = require("../controllers/paymentController");
+        await markPaid(order.payment.reference, verified);
+        continue;
+      }
+      definitelyUnpaid = ["failed", "abandoned"].includes(providerStatus);
     } catch (error) {
       // A 404 means Paystack has no transaction for this reference. Other
       // errors are ambiguous, so keep stock reserved and let the next run retry.
