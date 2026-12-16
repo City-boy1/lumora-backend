@@ -52,6 +52,16 @@ exports.markRead = async (req, res) => {
   }
 };
 
+exports.deleteAllMine = async (req, res) => {
+  try {
+    const result = await Notification.deleteMany({ recipient: req.user.id });
+    return res.status(200).json({ ok: true, deletedCount: result.deletedCount || 0 });
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ message: "Could not delete notifications" });
+  }
+};
+
 exports.markAllRead = async (req, res) => {
   try {
     await Notification.updateMany(
