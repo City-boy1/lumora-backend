@@ -315,7 +315,7 @@ exports.getPaymentDetail = asyncHandler(async (req, res) => {
     .lean();
   if (!order) throw new HttpError(404, "Transaction not found");
   const subs = await SubOrder.find({ order: order._id })
-    .select("seller store items subtotal platformFee sellerAmount refundedSubtotal refundedSellerAmount refundedPlatformFee status timeline receivedAt deliveredAt payoutStatus payoutTransferReference payoutTransferStatus payoutPaidAt cancelledBy cancelledByRole")
+    .select("seller store items subtotal platformFee commissionBeforePromo launchPromoApplied launchPromoDiscount sellerAmount refundedSubtotal refundedSellerAmount refundedPlatformFee status timeline receivedAt deliveredAt payoutStatus payoutTransferReference payoutTransferStatus payoutPaidAt cancelledBy cancelledByRole")
     .populate("seller", "name email")
     .populate("cancelledBy", "name email")
     .lean();
@@ -347,9 +347,9 @@ exports.getPaymentDetail = asyncHandler(async (req, res) => {
       sellers: subs.map((sub) => ({
         id: sub._id, seller: { name: sub.seller?.name || "Seller", email: sub.seller?.email || "" },
         store: sub.store?.name || "Store", items: (sub.items || []).map((item) => ({
-          title: item.title || "Item", quantity: Number(item.quantity || 0), unitPrice: Number(item.unitPrice || 0), lineTotal: Number(item.lineTotal || 0),
+          title: item.title || "Item", quantity: Number(item.quantity || 0), unitPrice: Number(item.unitPrice || 0), lineTotal: Number(item.lineTotal || 0), commissionBeforePromo: Number(item.commissionBeforePromo || item.platformFee || 0), launchPromoDiscount: Number(item.launchPromoDiscount || 0),
         })),
-        subtotal: Number(sub.subtotal || 0), platformFee: Number(sub.platformFee || 0),
+        subtotal: Number(sub.subtotal || 0), platformFee: Number(sub.platformFee || 0), commissionBeforePromo: Number(sub.commissionBeforePromo || sub.platformFee || 0), launchPromoApplied: !!sub.launchPromoApplied, launchPromoDiscount: Number(sub.launchPromoDiscount || 0),
         sellerAmount: Math.max(0, Number(sub.sellerAmount || 0) - Number(sub.refundedSellerAmount || 0)),
         refundedSellerAmount: Number(sub.refundedSellerAmount || 0), orderStatus: sub.status,
         cancelledByRole: sub.cancelledByRole || null,
