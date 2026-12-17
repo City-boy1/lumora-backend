@@ -101,6 +101,7 @@ exports.applyAsSeller = asyncHandler(async (req, res) => {
       address: user.address,
       sellerSince: user.sellerSince,
     },
+    launchPromotion: launchPromotion ? { enrolled: true, completedOrders: launchPromotion.completedOrders || 0, maxOrders: 5, maxDiscountPerOrder: 42 } : { enrolled: false },
     store: {
       _id: store._id,
       name: store.name,
