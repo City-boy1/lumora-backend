@@ -6,7 +6,7 @@ const { getHiddenSellerIds } = require("../utils/visibility");
 
 const MAX_LINES = 100;
 const MAX_QTY = 99;
-const SUGGESTION_COUNT = 8;
+const SUGGESTION_COUNT = 6;
 const OBJECT_ID = /^[a-f\d]{24}$/i;
 
 const Product = () => mongoose.model("Product");
