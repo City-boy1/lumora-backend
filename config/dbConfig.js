@@ -21,7 +21,13 @@ const connectDB = async () => {
     throw new Error("Refusing to start in production with a local database URL.");
   }
 
-  await mongoose.connect(uri, { serverSelectionTimeoutMS: 10000 });
+  await mongoose.connect(uri, {
+    serverSelectionTimeoutMS: 10000,
+    maxPoolSize: 10,
+    minPoolSize: 0,
+    maxIdleTimeMS: 30000,
+    waitQueueTimeoutMS: 10000,
+  });
   console.log(`Database connected (${isAtlas ? "Atlas" : "local"}, db: ${mongoose.connection.name})`);
 };
 
