@@ -52,7 +52,7 @@ exports.getMyPayoutProviders = async (req, res) => {
 exports.getMyPayoutDestination = async (req, res) => {
   const destination = await SellerPayoutDestination.findOne({ seller: req.user.id })
     .select("+accountNameEncrypted -accountNumberEncrypted").lean();
-  res.json({ destination: destination ? mask(destination) : null });
+  res.json({ destination: destination ? mask(destination) : null, payoutMode: getPayoutMode() });
 };
 
 exports.saveMyPayoutDestination = async (req, res) => {
@@ -192,6 +192,7 @@ exports.saveMyPayoutDestination = async (req, res) => {
   res.json({
     message: "Your payout details have been saved. You can now publish products. LUMORA will use the details you confirmed.",
     destination: mask(destination),
+    payoutMode,
   });
 };
 
