@@ -13,6 +13,7 @@ const { getHiddenSellerIds } = require("../utils/visibility");
 const { startPayment, createReference } = require("../services/paymentService");
 const { calculateBuyerProcessingFee } = require("../services/paystackFee");
 const { COMMISSION_POLICY_VERSION, calculateProgressiveCommission } = require("../services/commissionPolicy");
+const { reserveSellerLaunchOrder, releaseSellerLaunchOrder, calculateLaunchPromoDiscount, CAMPAIGN_KEY } = require("../services/sellerLaunchPromotion");
 const { notifyCancelled } = require("../utils/orderNotify");
 const { notifyLowStock } = require("../utils/stockNotify");
 const { HttpError, asyncHandler } = require("../utils/validate");
@@ -273,6 +274,7 @@ exports.createOrder = asyncHandler(async (req, res) => {
   const storeBy = new Map(stores.map((s) => [String(s.owner), s]));
   const nameBy = new Map(users.map((u) => [String(u._id), u.name]));
 
+  const orderId = new mongoose.Types.ObjectId();
   const groups = new Map();
   for (const { p, v, quantity } of merged.values()) {
     const sid = String(p.createdBy);
@@ -320,8 +322,43 @@ exports.createOrder = asyncHandler(async (req, res) => {
   }
 
   const groupList = [...groups.values()];
-  const itemsTotal = money(groupList.reduce((s, g) => s + g.items.reduce((t, i) => t + i.lineTotal, 0), 0));
-  const platformFeeTotal = money(groupList.reduce((s, g) => s + g.items.reduce((t, i) => t + Number(i.platformFee || 0), 0), 0));
+  const promoReservations = [];
+
+  // Reserve a seller's promotional order slot atomically before calculating the
+  // final payable split. The reservation remains attached to this order until
+  // delivery is accepted or the seller order is cancelled.
+  try {
+    for (const group of groupList) {
+      const reservation = await reserveSellerLaunchOrder(group.sellerId, orderId);
+      if (!reservation) continue;
+      const standardCommission = money(group.items.reduce((sum, item) => sum + Number(item.platformFee || 0), 0));
+      const discount = calculateLaunchPromoDiscount(standardCommission);
+      if (discount <= 0) {
+        await releaseSellerLaunchOrder(group.sellerId, orderId);
+        continue;
+      }
+      let remainingDiscount = discount;
+      for (const item of group.items) {
+        const itemDiscount = money(Math.min(Number(item.platformFee || 0), remainingDiscount));
+        item.platformFee = money(Number(item.platformFee || 0) - itemDiscount);
+        item.sellerAmount = money(Number(item.sellerAmount || 0) + itemDiscount);
+        item.launchPromoDiscount = itemDiscount;
+        remainingDiscount = money(remainingDiscount - itemDiscount);
+        if (remainingDiscount <= 0) break;
+      }
+      group.launchPromoApplied = true;
+      group.launchPromoDiscount = discount;
+      promoReservations.push({ sellerId: group.sellerId, orderId });
+    }
+  } catch (error) {
+    for (const reservation of promoReservations) {
+      await quiet(releaseSellerLaunchOrder(reservation.sellerId, reservation.orderId));
+    }
+    throw error;
+  }
+
+  const itemsTotal = money(groupList.reduce((sum, group) => sum + group.items.reduce((inner, item) => inner + item.lineTotal, 0), 0));
+  const platformFeeTotal = money(groupList.reduce((sum, group) => sum + group.items.reduce((inner, item) => inner + Number(item.platformFee || 0), 0), 0));
   const deliveryFee = 0; // no delivery pricing yet; checkout says "confirmed on order"
   const grandTotal = money(itemsTotal + deliveryFee);
   const buyerCharge = calculateBuyerProcessingFee(grandTotal);
@@ -337,9 +374,10 @@ exports.createOrder = asyncHandler(async (req, res) => {
         )
       );
     }
+    for (const reservation of promoReservations) {
+      await quiet(releaseSellerLaunchOrder(reservation.sellerId, reservation.orderId));
+    }
   };
-
-  const orderId = new mongoose.Types.ObjectId();
   let orderCreated = false;
   let paymentInitializationAttempted = false;
 
@@ -387,6 +425,9 @@ exports.createOrder = asyncHandler(async (req, res) => {
       subtotal: money(g.items.reduce((t, i) => t + i.lineTotal, 0)),
       platformFee: money(g.items.reduce((t, i) => t + Number(i.platformFee || 0), 0)),
       sellerAmount: money(g.items.reduce((t, i) => t + Number(i.sellerAmount || 0), 0)),
+      launchPromoApplied: !!g.launchPromoApplied,
+      launchPromoDiscount: money(g.launchPromoDiscount || 0),
+      launchPromoPolicyVersion: g.launchPromoApplied ? CAMPAIGN_KEY : "",
       status: "placed",
       timeline: [{ status: "placed", at: now, note: "", by: buyerId }],
     }));
