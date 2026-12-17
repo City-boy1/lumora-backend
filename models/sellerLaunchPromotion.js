@@ -11,7 +11,6 @@ const sellerLaunchPromotionSchema = new mongoose.Schema({
   totalDiscount: { type: Number, default: 0, min: 0 },
 }, { timestamps: true });
 
-sellerLaunchPromotionSchema.index({ seller: 1 }, { unique: true });
 sellerLaunchPromotionSchema.index({ campaignKey: 1, status: 1 });
 
 module.exports = mongoose.models.SellerLaunchPromotion || mongoose.model("SellerLaunchPromotion", sellerLaunchPromotionSchema);
