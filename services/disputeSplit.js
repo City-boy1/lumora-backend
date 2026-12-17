@@ -1,4 +1,4 @@
-function calculateDisputeRefund({ remainingAmount, splitMode = "amount", buyerSharePercent = 50, refundAmount, commissionBps = 1500, platformFeeRemaining }) {
+function calculateDisputeRefund({ remainingAmount, splitMode = "amount", buyerSharePercent = 50, refundAmount, commissionBps = 0, platformFeeRemaining }) {
   const remainingCents = Math.round(Number(remainingAmount) * 100);
   if (!Number.isSafeInteger(remainingCents) || remainingCents <= 0) throw new Error("No refundable seller balance remains.");
   let refundCents;
