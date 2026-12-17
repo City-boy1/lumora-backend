@@ -292,7 +292,8 @@ exports.createOrder = asyncHandler(async (req, res) => {
       }).select("seller").lean()
     : [];
   const confirmedSellerIds = new Set(confirmedDestinations.map((destination) => String(destination.seller)));
-  const missingPayoutOwners = sellerOwnerIds.filter((ownerId) => !confirmedSellerIds.has(String(ownerId)));
+  const foundOwnerIds = new Set(users.map((owner) => String(owner._id)));
+  const missingPayoutOwners = [...sellerOwnerIds.filter((ownerId) => !confirmedSellerIds.has(String(ownerId))), ...sellerIds.filter((ownerId) => !foundOwnerIds.has(String(ownerId)))];
   if (missingPayoutOwners.length) {
     const missingStores = stores.filter((store) => missingPayoutOwners.includes(String(store.owner))).map((store) => store.name);
     const sellerLabel = missingStores.length ? missingStores.join(", ") : "One or more sellers";
