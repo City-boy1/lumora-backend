@@ -1,6 +1,7 @@
 const User = require("../models/user.js");
 const Store = require("../models/store");
 const Notification = require("../models/notification");
+const { enrollSeller } = require("../services/sellerLaunchPromotion");
 const { HttpError, asyncHandler, requireText, actorId } = require("../utils/validate");
 
 // The seller dates are written with $set. If the User schema does not declare them, Mongoose
@@ -64,6 +65,15 @@ exports.applyAsSeller = asyncHandler(async (req, res) => {
     }
     if (err?.code === 11000) throw new HttpError(409, "You already have a store");
     throw err;
+  }
+
+  // Reserve a founding-seller place for the first 50 approved stores. Promotion failure
+  // must not prevent a seller from opening their store; it is logged for admin review.
+  let launchPromotion = null;
+  try {
+    launchPromotion = await enrollSeller(userId);
+  } catch (error) {
+    console.error("founding seller promotion enrollment failed:", error.message);
   }
 
   // Welcome message. Best effort: a failure here must never undo a store that now exists.
