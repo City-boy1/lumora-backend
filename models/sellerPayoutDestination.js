@@ -21,7 +21,7 @@ const sellerPayoutDestinationSchema = new mongoose.Schema({
   identityVerifiedAt: { type: Date, default: null },
   identityVerificationMethod: { type: String, enum: ["provider_name_match", "government_id", "third_party_kyc", "in_person", null], default: null },
   identityEvidenceReference: { type: String, default: "", maxlength: 100, select: false },
-  ownershipMatchStatus: { type: String, enum: ["pending", "matched", "mismatch"], default: "pending", index: true },
+  ownershipMatchStatus: { type: String, enum: ["pending", "matched", "mismatch", "seller_confirmed"], default: "pending", index: true },
   verificationFailureReason: { type: String, default: "", maxlength: 300 },
   manualReviewStatus: { type: String, enum: ["not_reviewed", "approved", "rejected"], default: "not_reviewed", index: true },
   status: { type: String, enum: ["pending_verification", "verified", "confirmed", "rejected"], default: "pending_verification", index: true },
@@ -31,7 +31,7 @@ const sellerPayoutDestinationSchema = new mongoose.Schema({
   reviewedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
   reviewedAt: { type: Date, default: null },
   reviewReason: { type: String, default: "", maxlength: 500 },
-  verificationMethod: { type: String, enum: ["paystack_bank_resolve", "provider_name_match", "manual_admin_review", "seller_phone_otp", null], default: null },
+  verificationMethod: { type: String, enum: ["paystack_bank_resolve", "provider_name_match", "manual_admin_review", "seller_phone_otp", "seller_confirmation", null], default: null },
 }, { timestamps: true });
 
 module.exports = mongoose.model("SellerPayoutDestination", sellerPayoutDestinationSchema);
