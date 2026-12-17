@@ -28,7 +28,7 @@ exports.listDeletionRequests = asyncHandler(async (req, res) => {
 
   const requests = await Promise.all(
     rows.map(async (r) => {
-      const b = r.status === "pending" ? await countBlockers(r.user) : { openOrders: 0, openDisputes: 0 };
+      const b = r.status === "pending" ? await countBlockers(r.user) : { openOrders: 0, openDisputes: 0, awaitingReceipt: 0, unsettledPayouts: 0, pendingRefunds: 0 };
       return {
         _id: r._id,
         status: r.status,
@@ -99,23 +99,15 @@ exports.resolveDeletionRequest = asyncHandler(async (req, res) => {
   if (user.role === "admin") throw new HttpError(409, "Administrator accounts can't be closed here");
 
   const b = await countBlockers(request.user);
-  if (b.openOrders || b.openDisputes) {
+  if (b.openOrders || b.openDisputes || b.awaitingReceipt || b.unsettledPayouts || b.pendingRefunds) {
     throw new HttpError(
       409,
-      `Can't close this account yet: ${b.openOrders} open order(s) and ${b.openDisputes} open problem report(s) must be finished first.`
+      `Can't close this account yet: ${b.openOrders} open order(s), ${b.awaitingReceipt} delivered order(s) awaiting receipt confirmation, ${b.unsettledPayouts} unsettled seller payout(s), ${b.pendingRefunds} pending refund(s), and ${b.openDisputes} open or resolving problem report(s) must be finished first.`
     );
   }
 
   const done = await claim("approved");
   if (!done) throw new HttpError(409, "This request was already handled or cancelled");
-
-  // Tell them while we still know their email address. Never blocks.
-  await sendMail({
-    to: user.email,
-    subject: "Your Lumora account was closed",
-    text: `Hi ${user.name},\n\nAs you asked, your Lumora account has been closed and your personal details removed. Order records are kept for accounting. Thank you for using Lumora.`,
-    html: `<p>Hi ${user.name.replace(/[<>&"']/g, "")},</p><p>As you asked, your Lumora account has been closed and your personal details removed. Order records are kept for accounting.</p><p>Thank you for using Lumora.</p>`,
-  });
 
   try {
     await closeAccount(user);
@@ -127,6 +119,19 @@ exports.resolveDeletionRequest = asyncHandler(async (req, res) => {
       { $set: { status: "pending", resolvedBy: null, resolvedAt: null, adminNote: "" } }
     );
     throw new HttpError(500, "We couldn't close the account. Nothing was changed, please try again.");
+  }
+
+  // Notify only after the atomic closure succeeds. Email delivery must not
+  // leave a closed account reported as pending or make the closure fail.
+  try {
+    await sendMail({
+      to: user.email,
+      subject: "Your Lumora account was closed",
+      text: `Hi ${user.name},\n\nAs you asked, your Lumora account has been closed and your personal details removed. Order records are kept for accounting. Thank you for using Lumora.`,
+      html: `<p>Hi ${user.name.replace(/[<>&"']/g, "")},</p><p>As you asked, your Lumora account has been closed and your personal details removed. Order records are kept for accounting.</p><p>Thank you for using Lumora.</p>`,
+    });
+  } catch (e) {
+    console.error("account closure email failed:", e.message);
   }
 
   await logAudit(req, {
