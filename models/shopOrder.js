@@ -84,5 +84,6 @@ const orderSchema = new Schema(
 orderSchema.index({ buyer: 1, idempotencyKey: 1 }, { unique: true });
 orderSchema.index({ "payment.reference": 1 }, { unique: true, sparse: true });
 orderSchema.index({ buyer: 1, createdAt: -1 });
+orderSchema.index({ "payment.status": 1, createdAt: 1 }); // unpaid checkout reconciliation
 
 module.exports = mongoose.models.ShopOrder || mongoose.model("ShopOrder", orderSchema);
