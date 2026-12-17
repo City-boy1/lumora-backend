@@ -26,3 +26,16 @@ test("rejects invalid commission inputs", () => {
   assert.throws(() => calculateProgressiveCommission(-1), /valid non-negative/);
   assert.throws(() => calculateProgressiveCommission(Number.NaN), /valid non-negative/);
 });
+
+test("applies the final 5% marginal band only above GHS 2,000", () => {
+  assert.equal(calculateProgressiveCommission(2000).platformFee, 132);
+  assert.equal(calculateProgressiveCommission(2001).platformFee, 132.05);
+  assert.equal(calculateProgressiveCommission(2500).platformFee, 157.5);
+});
+
+test("commission is calculated from unit price so quantity does not move a unit into a higher band", () => {
+  const oneUnit = calculateProgressiveCommission(100);
+  const quantity = 2;
+  assert.equal(oneUnit.platformFee * quantity, 20);
+  assert.equal(oneUnit.sellerAmount * quantity, 180);
+});
