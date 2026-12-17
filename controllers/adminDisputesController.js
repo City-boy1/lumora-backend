@@ -355,7 +355,7 @@ exports.resolveDisputeSplit = asyncHandler(async (req, res) => {
   const current = await Dispute.findOne({ _id: id, status: "open" }).lean();
   if (!current) throw new HttpError(409, "Only an open dispute can be split. Refresh and review its current status.");
   const [sub, order] = await Promise.all([
-    SubOrder.findById(current.subOrder).lean(),
+    SubOrder.findById(current.subOrder).select("subtotal refundedSubtotal sellerAmount refundedSellerAmount platformFee refundedPlatformFee payoutStatus status receivedAt refundStatus refundReference").lean(),
     ShopOrder.findById(current.order).lean(),
   ]);
   if (!sub || !order || order.payment?.status !== "paid" || sub.status !== "delivered") {
@@ -379,6 +379,7 @@ exports.resolveDisputeSplit = asyncHandler(async (req, res) => {
       buyerSharePercent: req.body?.buyerSharePercent,
       refundAmount: req.body?.buyerShareAmount,
       commissionBps: Number(order.payment?.commissionBps ?? 1500),
+      platformFeeRemaining: Math.max(0, Number(sub.platformFee || 0) - Number(sub.refundedPlatformFee || 0)),
     });
   } catch (error) { throw new HttpError(400, error.message); }
 
