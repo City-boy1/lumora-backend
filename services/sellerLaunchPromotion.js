@@ -18,11 +18,16 @@ async function enrollSeller(sellerId) {
   const existing = await SellerLaunchPromotion.findOne({ seller: sellerId }).lean();
   if (existing) return existing;
 
-  await LaunchPromotionCampaign.updateOne(
-    { _id: CAMPAIGN_KEY },
-    { $setOnInsert: { slotsUsed: 0 } },
-    { upsert: true }
-  );
+  try {
+    await LaunchPromotionCampaign.updateOne(
+      { _id: CAMPAIGN_KEY },
+      { $setOnInsert: { slotsUsed: 0 } },
+      { upsert: true }
+    );
+  } catch (error) {
+    // Another first-time seller may have created the singleton campaign row.
+    if (error?.code !== 11000) throw error;
+  }
   const claim = await LaunchPromotionCampaign.findOneAndUpdate(
     { _id: CAMPAIGN_KEY, slotsUsed: { $lt: CAMPAIGN_LIMIT } },
     { $inc: { slotsUsed: 1 } },
