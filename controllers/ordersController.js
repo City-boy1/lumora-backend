@@ -13,7 +13,7 @@ const { getHiddenSellerIds } = require("../utils/visibility");
 const { startPayment, createReference } = require("../services/paymentService");
 const { calculateBuyerProcessingFee } = require("../services/paystackFee");
 const { COMMISSION_POLICY_VERSION, calculateProgressiveCommission } = require("../services/commissionPolicy");
-const { reserveSellerLaunchOrder, releaseSellerLaunchOrder, calculateLaunchPromoDiscount, CAMPAIGN_KEY } = require("../services/sellerLaunchPromotion");
+const { reserveSellerLaunchOrder, releaseSellerLaunchOrder, applyLaunchPromoToItems, CAMPAIGN_KEY } = require("../services/sellerLaunchPromotion");
 const { notifyCancelled } = require("../utils/orderNotify");
 const { notifyLowStock } = require("../utils/stockNotify");
 const { HttpError, asyncHandler } = require("../utils/validate");
@@ -332,20 +332,10 @@ exports.createOrder = asyncHandler(async (req, res) => {
     for (const group of groupList) {
       const reservation = await reserveSellerLaunchOrder(group.sellerId, orderId);
       if (!reservation) continue;
-      const standardCommission = money(group.items.reduce((sum, item) => sum + Number(item.platformFee || 0), 0));
-      const discount = calculateLaunchPromoDiscount(standardCommission);
+      const { discount } = applyLaunchPromoToItems(group.items);
       if (discount <= 0) {
         await releaseSellerLaunchOrder(group.sellerId, orderId);
         continue;
-      }
-      let remainingDiscount = discount;
-      for (const item of group.items) {
-        const itemDiscount = money(Math.min(Number(item.platformFee || 0), remainingDiscount));
-        item.platformFee = money(Number(item.platformFee || 0) - itemDiscount);
-        item.sellerAmount = money(Number(item.sellerAmount || 0) + itemDiscount);
-        item.launchPromoDiscount = itemDiscount;
-        remainingDiscount = money(remainingDiscount - itemDiscount);
-        if (remainingDiscount <= 0) break;
       }
       group.launchPromoApplied = true;
       group.launchPromoDiscount = discount;
