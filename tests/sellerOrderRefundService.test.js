@@ -6,7 +6,7 @@ const sellerA = {
   _id: "aaaaaaaaaaaaaaaaaaaaaaaa", order: "bbbbbbbbbbbbbbbbbbbbbbbb",
   seller: "cccccccccccccccccccccccc", status: "cancelled", payoutStatus: "eligible",
   payoutTransferStatus: "not_started", payoutTransferReference: "",
-  subtotal: 60, sellerAmount: 51, platformFee: 9, refundedSubtotal: 0,
+  subtotal: 60, sellerAmount: 54, platformFee: 6, refundedSubtotal: 0,
   refundedSellerAmount: 0, refundedPlatformFee: 0, refundStatus: "none", sellerFault: false,
   disputeLock: false, store: { name: "Store A" },
 };
@@ -14,7 +14,7 @@ const sellerB = {
   _id: "dddddddddddddddddddddddd", order: sellerA.order,
   seller: "eeeeeeeeeeeeeeeeeeeeeeee", status: "delivered", payoutStatus: "eligible",
   payoutTransferStatus: "not_started", payoutTransferReference: "",
-  subtotal: 40, sellerAmount: 34, platformFee: 6, refundedSubtotal: 0,
+  subtotal: 40, sellerAmount: 36, platformFee: 4, refundedSubtotal: 0,
   refundedSellerAmount: 0, refundedPlatformFee: 0, refundStatus: "none",
   disputeLock: false, store: { name: "Store B" },
 };
