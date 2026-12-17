@@ -17,6 +17,7 @@ const { reserveSellerLaunchOrder, releaseSellerLaunchOrder, applyLaunchPromoToIt
 const { notifyCancelled } = require("../utils/orderNotify");
 const { notifyLowStock } = require("../utils/stockNotify");
 const { HttpError, asyncHandler } = require("../utils/validate");
+const { hasCartPriceChanged } = require("../utils/cartPricing");
 const { cancelSubOrder: cancelSubOrderNow } = require("../services/cancelService");
 const { BUYER_REASONS, resolveReason, shapeCancelRequest } = require("../utils/cancelReasons");
 const { notifyCancelRequest } = require("../utils/cancelNotify");
@@ -253,8 +254,7 @@ exports.createOrder = asyncHandler(async (req, res) => {
     // The buyer must explicitly accept a changed price in the cart before
     // checkout. This second check closes the race between cart resolution and
     // order creation so a seller price edit cannot silently increase the charge.
-    if (l.priceAtSelection != null &&
-        Math.round(Number(l.priceAtSelection) * 100) !== Math.round(Number(v.price) * 100)) {
+    if (hasCartPriceChanged(l.priceAtSelection, v.price)) {
       problems.add(`${p.title}'s price has changed. Review and accept the updated price in your cart.`);
       continue;
     }
