@@ -219,4 +219,34 @@ exports.resolveCart = asyncHandler(async (req, res) => {
       ])
     : [[], []];
   const storeByOwner = new Map(stores.map((s) => [String(s.owner), s]));
-  const userById = new Map(users.map((u) => [String
+  const userById = new Map(users.map((u) => [String(u._id), u]));
+  // The store page also answers to an owner id, so a seller with no Store document still links somewhere.
+  const storeInfo = (owner) => {
+    const s = storeByOwner.get(owner);
+    return { _id: s?._id || owner, name: s?.name || userById.get(owner)?.name || "Seller", logo: s?.logo || "" };
+  };
+
+  const groups = [...byOwner.entries()].map(([owner, ls]) => ({
+    store: storeInfo(owner),
+    seller: { name: userById.get(owner)?.name || "" },
+    lines: ls,
+  }));
+  if (unavailable.length) {
+    groups.push({ store: { _id: "unavailable", name: "Unavailable items", logo: "" }, seller: { name: "" }, lines: unavailable });
+  }
+
+  res.json({
+    groups,
+    suggestions: suggestions.map((p) => ({
+      _id: p._id,
+      title: p.title,
+      imgUrl: p.imgUrl,
+      variants: (p.variants || []).map((v) => ({ _id: v._id, color: v.color, size: v.size, attributes: plainAttributes(v.attributes), stock: v.stock, price: v.price })),
+      ratingAverage: p.ratingAverage || 0,
+      ratingCount: p.ratingCount || 0,
+      category: p.category || null,
+      store: storeInfo(String(p.createdBy)),
+    })),
+    subtotal: subtotalCents / 100,
+  });
+});
