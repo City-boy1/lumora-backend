@@ -87,7 +87,7 @@ exports.resolveDeletionRequest = asyncHandler(async (req, res) => {
       action: "deletion_declined",
       targetType: "user",
       targetId: request.user,
-      targetLabel: request.userName,
+      targetLabel: "Deleted user",
       reason: adminNote,
     });
     return res.json({ request: { _id: id, status: "declined" } });
