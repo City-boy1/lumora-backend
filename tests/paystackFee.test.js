@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { calculateBuyerProcessingFee } = require("../services/paystackFee");
+const { calculateBuyerProcessingFee, gatewayFeeFromPesewas } = require("../services/paystackFee");
 
 test("grosses up Ghana Paystack fee so the net covers the original order", () => {
   const result = calculateBuyerProcessingFee(100);
@@ -18,4 +18,13 @@ test("rejects invalid values and handles zero", () => {
   assert.throws(() => calculateBuyerProcessingFee(-1));
   assert.throws(() => calculateBuyerProcessingFee("abc"));
   assert.equal(calculateBuyerProcessingFee(0).totalAmount, 0);
+});
+
+
+test("normalizes Paystack's actual gateway fee from pesewas", () => {
+  assert.equal(gatewayFeeFromPesewas(199), 1.99);
+  assert.equal(gatewayFeeFromPesewas(0), 0);
+  for (const value of [null, undefined, "", -1, 1.5, "not-a-fee", Number.MAX_SAFE_INTEGER + 1]) {
+    assert.equal(gatewayFeeFromPesewas(value), null);
+  }
 });
