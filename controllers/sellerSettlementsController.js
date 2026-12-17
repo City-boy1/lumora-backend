@@ -19,7 +19,7 @@ exports.listMySettlements = asyncHandler(async (req, res) => {
       .sort({ createdAt: -1, _id: -1 })
       .skip((page - 1) * limit)
       .limit(limit)
-      .select("order createdAt subtotal sellerAmount platformFee launchPromoApplied launchPromoDiscount refundedSubtotal refundedSellerAmount refundedPlatformFee sellerFeeDeduction refundStatus refundReference refundAmount payoutStatus payoutTransferReference payoutTransferStatus payoutTransferFailureReason payoutPaidAt status deliveredAt receivedAt receivedBy autoReceivedAt")
+      .select("order createdAt subtotal sellerAmount platformFee commissionBeforePromo launchPromoApplied launchPromoDiscount refundedSubtotal refundedSellerAmount refundedPlatformFee sellerFeeDeduction refundStatus refundReference refundAmount payoutStatus payoutTransferReference payoutTransferStatus payoutTransferFailureReason payoutPaidAt status deliveredAt receivedAt receivedBy autoReceivedAt")
       .populate({ path: "order", select: "orderNumber payment.status payment.refundStatus payment.commissionBps" })
       .lean(),
     SubOrder.countDocuments(filter),
@@ -53,6 +53,9 @@ exports.listMySettlements = asyncHandler(async (req, res) => {
       subtotal: Number(s.subtotal || 0),
       commissionBps: Number(s.subtotal || 0) > 0 ? Math.round(Number(s.platformFee || 0) / Number(s.subtotal) * 10000) : 0,
       platformFee: Number(s.platformFee || 0),
+      commissionBeforePromo: Number(s.commissionBeforePromo || s.platformFee || 0),
+      launchPromoApplied: !!s.launchPromoApplied,
+      launchPromoDiscount: Number(s.launchPromoDiscount || 0),
       sellerGross: Number(s.sellerAmount || 0),
       refundedSellerAmount: Number(s.refundedSellerAmount || 0),
       refundStatus: s.refundStatus || "none",
