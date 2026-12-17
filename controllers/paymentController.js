@@ -144,7 +144,7 @@ exports.initializeForBuyer = asyncHandler(async (req, res) => {
   // A timeout or process restart can happen after Paystack creates the transaction
   // but before its checkout URL is saved. Verify the old reference before creating
   // another one. Only final failed/abandoned states (or a confirmed 404) permit retry.
-  if (initState === "failed" || staleInitialization) {
+  if (initState === "failed" || staleInitialization || initState === "initialized") {
     const oldReference = order.payment.reference;
     let previous = null;
     try {
