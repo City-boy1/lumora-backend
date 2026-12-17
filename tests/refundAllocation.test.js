@@ -3,25 +3,25 @@ const assert = require("node:assert/strict");
 const { buildRefundAllocation } = require("../services/refundAllocation");
 
 const subs = [
-  { _id: "sub-a", seller: "seller-a", store: { name: "Store A" }, subtotal: 60, sellerAmount: 51, platformFee: 9 },
-  { _id: "sub-b", seller: "seller-b", store: { name: "Store B" }, subtotal: 40, sellerAmount: 34, platformFee: 6 },
+  { _id: "sub-a", seller: "seller-a", store: { name: "Store A" }, subtotal: 60, sellerAmount: 54, platformFee: 6 },
+  { _id: "sub-b", seller: "seller-b", store: { name: "Store B" }, subtotal: 40, sellerAmount: 36, platformFee: 4 },
 ];
 const order = { itemsTotal: 100, deliveryFee: 0, refunds: [] };
 
-test("allocates a multi-seller full product refund and reconciles the 85/15 split", () => {
+test("allocates a multi-seller full product refund and preserves the saved progressive commission allocation", () => {
   const result = buildRefundAllocation({ order, subs, amount: 100 });
   assert.equal(result.deliveryAmount, 0);
   assert.deepEqual(result.sellerAllocations.map((x) => x.amount), [60, 40]);
-  assert.deepEqual(result.sellerAllocations.map((x) => x.sellerAmount), [51, 34]);
-  assert.deepEqual(result.sellerAllocations.map((x) => x.platformFee), [9, 6]);
+  assert.deepEqual(result.sellerAllocations.map((x) => x.sellerAmount), [54, 36]);
+  assert.deepEqual(result.sellerAllocations.map((x) => x.platformFee), [6, 4]);
   assert.equal(result.sellerAllocations.reduce((n, x) => n + x.amount, 0), 100);
 });
 
 test("allocates partial refunds proportionally in pesewas", () => {
   const result = buildRefundAllocation({ order, subs, amount: 20 });
   assert.deepEqual(result.sellerAllocations.map((x) => x.amount), [12, 8]);
-  assert.deepEqual(result.sellerAllocations.map((x) => x.sellerAmount), [10.2, 6.8]);
-  assert.deepEqual(result.sellerAllocations.map((x) => x.platformFee), [1.8, 1.2]);
+  assert.deepEqual(result.sellerAllocations.map((x) => x.sellerAmount), [10.8, 7.2]);
+  assert.deepEqual(result.sellerAllocations.map((x) => x.platformFee), [1.2, 0.8]);
 });
 
 test("counts processed refunds but does not permanently consume failed or pending refunds", () => {
@@ -64,7 +64,7 @@ test("allocates one-pesewa rounding remainder deterministically across sellers",
 
 test("uses each seller's remaining balance after an earlier processed partial refund", () => {
   const partiallyRefundedSubs = [
-    { ...subs[0], refundedSubtotal: 30, refundedSellerAmount: 25.5, refundedPlatformFee: 4.5 },
+    { ...subs[0], refundedSubtotal: 30, refundedSellerAmount: 27, refundedPlatformFee: 3 },
     { ...subs[1], refundedSubtotal: 0, refundedSellerAmount: 0, refundedPlatformFee: 0 },
   ];
   const priorOrder = {
@@ -74,8 +74,8 @@ test("uses each seller's remaining balance after an earlier processed partial re
   };
   const result = buildRefundAllocation({ order: priorOrder, subs: partiallyRefundedSubs, amount: 70 });
   assert.deepEqual(result.sellerAllocations.map((item) => item.amount), [30, 40]);
-  assert.deepEqual(result.sellerAllocations.map((item) => item.sellerAmount), [25.5, 34]);
-  assert.deepEqual(result.sellerAllocations.map((item) => item.platformFee), [4.5, 6]);
+  assert.deepEqual(result.sellerAllocations.map((item) => item.sellerAmount), [27, 36]);
+  assert.deepEqual(result.sellerAllocations.map((item) => item.platformFee), [3, 4]);
 });
 
 test("rejects refunds beyond remaining product and delivery value", () => {
@@ -94,7 +94,7 @@ test("refunds only the selected cancelled seller even if a sibling was already r
     refunds: [{ status: "processed", sellerAllocations: [{ subOrder: "sub-a", amount: 60 }], deliveryAmount: 0 }],
   };
   const partiallyRefundedSubs = [
-    { ...subs[0], refundedSubtotal: 60, refundedSellerAmount: 51, refundedPlatformFee: 9 },
+    { ...subs[0], refundedSubtotal: 60, refundedSellerAmount: 54, refundedPlatformFee: 6 },
     { ...subs[1], refundedSubtotal: 0, refundedSellerAmount: 0, refundedPlatformFee: 0 },
   ];
   const result = buildRefundAllocation({
@@ -105,8 +105,8 @@ test("refunds only the selected cancelled seller even if a sibling was already r
   });
   assert.deepEqual(result.sellerAllocations.map((item) => item.subOrder), ["sub-b"]);
   assert.equal(result.sellerAllocations[0].amount, 40);
-  assert.equal(result.sellerAllocations[0].sellerAmount, 34);
-  assert.equal(result.sellerAllocations[0].platformFee, 6);
+  assert.equal(result.sellerAllocations[0].sellerAmount, 36);
+  assert.equal(result.sellerAllocations[0].platformFee, 4);
   assert.equal(result.deliveryAmount, 0);
 });
 
@@ -120,13 +120,13 @@ test("rejects a targeted refund above that seller's remaining balance", () => {
 });
 
 
-test("allocates a seller-fault processing fee separately from the 85/15 product split", () => {
+test("allocates a seller-fault processing fee separately from the saved progressive commission allocation", () => {
   const feeOrder = { itemsTotal: 100, deliveryFee: 0, payment: { processingFee: 1.99 }, refunds: [] };
   const result = buildRefundAllocation({ order: feeOrder, subs, amount: 60, targetSubOrderId: "sub-a", processingFeeAmount: 1.19 });
   assert.equal(result.processingFeeAmount, 1.19);
   assert.equal(result.sellerAllocations[0].amount, 60);
-  assert.equal(result.sellerAllocations[0].sellerAmount, 51);
-  assert.equal(result.sellerAllocations[0].platformFee, 9);
+  assert.equal(result.sellerAllocations[0].sellerAmount, 54);
+  assert.equal(result.sellerAllocations[0].platformFee, 6);
   assert.equal(result.sellerAllocations[0].processingFeeDeduction, 1.19);
   assert.equal(60 + result.processingFeeAmount, 61.19);
 });
