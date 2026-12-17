@@ -15,22 +15,42 @@ function amountInPesewas(value) {
 
 
 async function clearPurchasedCart(order, subOrders) {
-  const cart = await ShoppingCart.findOne({ user: order.buyer }).lean();
-  if (!cart?.lines?.length) return;
-  const remaining = new Map();
-  for (const sub of subOrders) for (const item of (sub.items || [])) {
-    const key = `${String(item.product)}:${String(item.variant || "")}`;
-    remaining.set(key, (remaining.get(key) || 0) + Math.max(0, Number(item.quantity) || 0));
+  // Webhook, buyer return and scheduled reconciliation can confirm the same charge.
+  // Claim cleanup and edit the cart in one transaction so retries cannot remove
+  // items the buyer added after the original purchase.
+  const session = await mongoose.startSession();
+  try {
+    await session.withTransaction(async () => {
+      const claimed = await ShopOrder.findOneAndUpdate(
+        { _id: order._id, "payment.cartClearedAt": { $exists: false } },
+        { $set: { "payment.cartClearedAt": new Date() } },
+        { new: true, session }
+      );
+      if (!claimed) return;
+
+      const cart = await ShoppingCart.findOne({ user: order.buyer }).session(session);
+      if (!cart?.lines?.length) return;
+
+      const remaining = new Map();
+      for (const sub of subOrders) for (const item of (sub.items || [])) {
+        const key = String(item.product) + ":" + String(item.variant || "");
+        remaining.set(key, (remaining.get(key) || 0) + Math.max(0, Number(item.quantity) || 0));
+      }
+
+      const lines = [];
+      for (const line of cart.lines) {
+        const key = String(line.productId) + ":" + String(line.variantId || "");
+        const remove = Math.min(Math.max(0, Number(line.quantity) || 0), remaining.get(key) || 0);
+        const left = Math.max(0, Number(line.quantity) - remove);
+        remaining.set(key, Math.max(0, (remaining.get(key) || 0) - remove));
+        if (left > 0) lines.push({ ...line.toObject(), quantity: left });
+      }
+      cart.lines = lines;
+      await cart.save({ session });
+    });
+  } finally {
+    await session.endSession();
   }
-  const lines = [];
-  for (const line of cart.lines) {
-    const key = `${String(line.productId)}:${String(line.variantId || "")}`;
-    const remove = Math.min(Math.max(0, Number(line.quantity) || 0), remaining.get(key) || 0);
-    const left = Math.max(0, Number(line.quantity) - remove);
-    remaining.set(key, Math.max(0, (remaining.get(key) || 0) - remove));
-    if (left > 0) lines.push({ ...line, quantity: left });
-  }
-  await ShoppingCart.updateOne({ _id: cart._id, updatedAt: cart.updatedAt }, { $set: { lines } });
 }
 
 async function markPaid(reference, verified) {
