@@ -100,3 +100,23 @@ test("variant parser rejects fractional or negative stock but accepts zero stock
     assert.match(parseVariants([{ price: 12.5, stock }]).error, /whole-number stock/);
   }
 });
+
+
+test("product validation derives min price, max price and total stock without database access", async () => {
+  const product = new Product({
+    title: "Test product",
+    description: "Validation hook test",
+    imgUrl: "https://example.com/product.jpg",
+    createdBy: new (require("mongoose").Types.ObjectId)(),
+    category: new (require("mongoose").Types.ObjectId)(),
+    variants: [
+      { color: "Black", size: "M", price: 20.5, stock: 3 },
+      { color: "White", size: "L", price: 35, stock: 2 },
+    ],
+  });
+
+  await product.validate();
+  assert.equal(product.minPrice, 20.5);
+  assert.equal(product.maxPrice, 35);
+  assert.equal(product.totalStock, 5);
+});
