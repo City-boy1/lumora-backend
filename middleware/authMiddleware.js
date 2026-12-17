@@ -95,7 +95,7 @@ const allowedRoles = (...roles) => async (req, res, next) => {
             });
         }
 
-        const user = await mongoose.model('User').findById(req.user.id).select('role').lean();
+        const user = await mongoose.model('User').findOne({ _id: req.user.id, deletedAt: { $exists: false } }).select('role').lean();
 
         if (!user) {
             return res.status(401).json({
