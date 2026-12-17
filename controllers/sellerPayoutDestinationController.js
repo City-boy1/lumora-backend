@@ -103,7 +103,9 @@ exports.saveMyPayoutDestination = async (req, res) => {
     }
   }
 
-  if (method === "bank") {
+  const payoutMode = getPayoutMode();
+  let bankResolved = false;
+  if (method === "bank" && payoutMode === PAYOUT_MODES.REGISTERED_AUTO) {
     let resolved;
     try { resolved = await resolveBankAccount({ accountNumber, bankCode: providerCode }); }
     catch (error) { return res.status(422).json({ message: "Paystack could not verify this Ghana bank account. Check the bank and account number before saving." }); }
@@ -113,31 +115,28 @@ exports.saveMyPayoutDestination = async (req, res) => {
     }
     accountName = resolved.accountName;
     accountNumber = resolved.accountNumber;
+    bankResolved = true;
   }
 
+  // Starter businesses cannot use Paystack Transfers. In that mode we collect
+  // seller-attested bank/MoMo details for the admin's external manual payout;
+  // do not call restricted identity/recipient APIs or create orphan recipients.
   let recipient = null;
-  let recipientError = null;
-  try {
-    recipient = await createTransferRecipient({
-      type: method === "mobile_money" ? "mobile_money" : "ghipss",
-      name: accountName,
-      accountNumber: method === "mobile_money" ? (accountNumber.startsWith("+233") ? accountNumber.slice(1) : accountNumber.startsWith("0") ? "233" + accountNumber.slice(1) : accountNumber) : accountNumber,
-      bankCode: providerCode,
-      metadata: { sellerId: String(req.user.id), payoutMethod: method, providerName },
-    });
-  } catch (error) {
-    recipientError = error;
-    if (getPayoutMode() === PAYOUT_MODES.REGISTERED_AUTO) {
+  if (payoutMode === PAYOUT_MODES.REGISTERED_AUTO) {
+    try {
+      recipient = await createTransferRecipient({
+        type: method === "mobile_money" ? "mobile_money" : "ghipss",
+        name: accountName,
+        accountNumber: method === "mobile_money" ? (accountNumber.startsWith("+233") ? accountNumber.slice(1) : accountNumber.startsWith("0") ? "233" + accountNumber.slice(1) : accountNumber) : accountNumber,
+        bankCode: providerCode,
+        metadata: { sellerId: String(req.user.id), payoutMethod: method, providerName },
+      });
+    } catch (error) {
       return res.status(502).json({ message: "Paystack could not register this payout destination. Registered-auto payouts require a valid Paystack recipient. Your existing payout details have not been changed." });
     }
-    console.error("Paystack recipient pre-registration unavailable in Starter mode:", error.message);
   }
 
-  const sameExistingDetails = existing && existing.method === method && existing.providerCode === providerCode &&
-    decrypt(existing.accountNumberEncrypted) === accountNumber;
-  const savedRecipient = recipient || (sameExistingDetails && existing.paystackRecipientCode
-    ? { recipientCode: existing.paystackRecipientCode, recipientId: existing.paystackRecipientId || "" }
-    : null);
+  const savedRecipient = recipient || null;
 
 
 
@@ -155,12 +154,12 @@ exports.saveMyPayoutDestination = async (req, res) => {
     updatedBySellerAt: now,
     // Clear obsolete provider-verification state. Payout details are seller-confirmed,
     // not verified through Paystack or manually approved by an admin.
-    recipientRegistrationStatus: savedRecipient ? "created" : recipientError ? "failed" : "not_started",
+    recipientRegistrationStatus: savedRecipient ? "created" : "not_started",
     paystackRecipientCode: savedRecipient?.recipientCode || "",
     paystackRecipientId: savedRecipient?.recipientId || "",
-    ownershipMatchStatus: "matched",
-    manualReviewStatus: "approved",
-    verificationMethod: "seller_phone_otp",
+    ownershipMatchStatus: bankResolved ? "matched" : "seller_confirmed",
+    manualReviewStatus: "not_reviewed",
+    verificationMethod: bankResolved ? "paystack_bank_resolve" : "seller_confirmation",
     verificationFailureReason: "",
     reviewedBy: null,
     reviewedAt: null,
