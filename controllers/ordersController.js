@@ -254,10 +254,13 @@ exports.createOrder = asyncHandler(async (req, res) => {
       throw new HttpError(400, `You can't buy your own product (${p.title}). Remove it from your cart.`);
     }
 
-    const v = (p.variants || []).find((x) => l.variantId
-      ? String(x._id) === String(l.variantId)
-      : (x.color || "") === (l.color || "") && (x.size || "") === (l.size || "")
-    );
+    const variants = p.variants || [];
+    const v = l.variantId
+      ? variants.find((x) => String(x._id) === String(l.variantId))
+      : (() => {
+          const matches = variants.filter((x) => (x.color || "") === (l.color || "") && (x.size || "") === (l.size || ""));
+          return matches.length === 1 ? matches[0] : null;
+        })();
     if (!v) { problems.add(`${p.title} is no longer available in that option.`); continue; }
 
     // The buyer must explicitly accept a changed price in the cart before
