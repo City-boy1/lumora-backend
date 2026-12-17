@@ -250,6 +250,15 @@ exports.createOrder = asyncHandler(async (req, res) => {
     );
     if (!v) { problems.add(`${p.title} is no longer available in that option.`); continue; }
 
+    // The buyer must explicitly accept a changed price in the cart before
+    // checkout. This second check closes the race between cart resolution and
+    // order creation so a seller price edit cannot silently increase the charge.
+    if (l.priceAtSelection != null &&
+        Math.round(Number(l.priceAtSelection) * 100) !== Math.round(Number(v.price) * 100)) {
+      problems.add(`${p.title}'s price has changed. Review and accept the updated price in your cart.`);
+      continue;
+    }
+
     const key = `${p._id}|${v._id}`;
     const entry = merged.get(key) || { p, v, quantity: 0 };
     entry.quantity += Math.max(1, Math.floor(Number(l.quantity)) || 1);
