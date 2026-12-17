@@ -300,12 +300,8 @@ exports.createOrder = asyncHandler(async (req, res) => {
     throw new HttpError(409, sellerLabel + " must confirm payout details before this order can be placed. Remove the affected item(s) or try again later.");
   }
 
-  const [storesForGroups, usersForGroups] = await Promise.all([
-    Store.find({ owner: { $in: sellerIds } }).select("owner name logo").lean(),
-    User.find({ _id: { $in: sellerIds } }).select("name").lean(),
-  ]);
-  const storeBy = new Map(storesForGroups.map((s) => [String(s.owner), s]));
-  const nameBy = new Map(usersForGroups.map((u) => [String(u._id), u.name]));
+  const storeBy = new Map(stores.map((s) => [String(s.owner), s]));
+  const nameBy = new Map(users.map((u) => [String(u._id), u.name]));
 
   const orderId = new mongoose.Types.ObjectId();
   const groups = new Map();
