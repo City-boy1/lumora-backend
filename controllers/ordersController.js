@@ -290,7 +290,16 @@ exports.createOrder = asyncHandler(async (req, res) => {
       });
     }
     const lineTotal = money(v.price * quantity);
-    const commission = calculateProgressiveCommission(lineTotal);
+    // The agreed bands apply to each unit's product price, not to the
+    // combined quantity. Two GHS 100 units therefore each receive the 10% band.
+    const commission = calculateProgressiveCommission(v.price);
+    const platformFee = money(commission.platformFee * quantity);
+    const sellerAmount = money(commission.sellerAmount * quantity);
+    const commissionBreakdown = commission.breakdown.map((band) => ({
+      ...band,
+      amountGhs: money(band.amountGhs * quantity),
+      commissionGhs: money(band.commissionGhs * quantity),
+    }));
     groups.get(sid).items.push({
       product: p._id,
       variant: v._id,
@@ -302,11 +311,11 @@ exports.createOrder = asyncHandler(async (req, res) => {
       unitPrice: v.price,
       quantity,
       lineTotal,
-      platformFee: commission.platformFee,
-      sellerAmount: commission.sellerAmount,
+      platformFee,
+      sellerAmount,
       commissionRateBps: commission.effectiveRateBps,
       commissionPolicyVersion: commission.policyVersion,
-      commissionBreakdown: commission.breakdown,
+      commissionBreakdown,
     });
   }
 
