@@ -64,7 +64,12 @@ const reply = (res, lines) => {
   res.json({ lines: clean, items: clean }); // both names, so either side of the app can read it
 };
 
-const variantOf = (product, line) => (product.variants || []).find((v) => line.variantId ? String(v._id) === String(line.variantId) : (v.color || "") === line.color && (v.size || "") === line.size);
+const variantOf = (product, line) => {
+  const variants = product.variants || [];
+  if (line.variantId) return variants.find((variant) => String(variant._id) === String(line.variantId)) || null;
+  const matches = variants.filter((variant) => (variant.color || "") === line.color && (variant.size || "") === line.size);
+  return matches.length === 1 ? matches[0] : null;
+};
 const plainAttributes = (value) => value instanceof Map ? Object.fromEntries(value) : value && typeof value === "object" && !Array.isArray(value) ? { ...value } : {};
 
 /* ------------------------------------------------------------ saved cart */
