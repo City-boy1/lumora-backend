@@ -89,8 +89,10 @@ exports.saveMyPayoutDestination = async (req, res) => {
   if (method === "mobile_money" && !/^(?:0\d{9}|\+?233\d{9})$/.test(accountNumber)) return res.status(400).json({ message: "Enter a valid Ghana Mobile Money number (e.g. 0241234567 or +233241234567)." });
 
   const sameExistingDetailsForLock = existing && existing.method === method && existing.providerCode === providerCode &&
-    decrypt(existing.accountNumberEncrypted) === accountNumber;
-  if (existing && !sameExistingDetailsForLock && (existing.recipientRegistrationStatus === "created" && existing.paystackRecipientCode)) {
+    String(existing.providerName || "").trim().toLowerCase() === providerName.trim().toLowerCase() &&
+    decrypt(existing.accountNumberEncrypted) === accountNumber &&
+    decrypt(existing.accountNameEncrypted).trim().toLowerCase() === accountName.trim().toLowerCase();
+  if (existing && !sameExistingDetailsForLock) {
     const nextEditableAt = getNextEditableAt(existing);
     if (nextEditableAt && nextEditableAt.getTime() > Date.now()) {
       return res.status(429).json({
