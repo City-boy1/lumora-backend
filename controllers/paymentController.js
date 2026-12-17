@@ -8,6 +8,7 @@ const User = require("../models/user");
 const ShoppingCart = require("../models/cart");
 const { notifyOrderPlaced } = require("../utils/orderNotify");
 const { HttpError, asyncHandler } = require("../utils/validate");
+const { gatewayFeeFromPesewas } = require("../services/paystackFee");
 
 function amountInPesewas(value) {
   return Math.round(Number(value) * 100);
@@ -52,6 +53,7 @@ async function markPaid(reference, verified) {
 
   let current = order;
   let updated = null;
+  const actualGatewayFee = gatewayFeeFromPesewas(verified.fees);
 
   // A buyer may finish a Paystack checkout after the order was cancelled.
   // Record the real successful charge anyway; the all-cancelled check below
@@ -67,6 +69,7 @@ async function markPaid(reference, verified) {
           "payment.gatewayTransactionId": String(verified.id || ""),
           "payment.channel": verified.channel || "",
           "payment.initializationStatus": "initialized",
+          ...(actualGatewayFee !== null ? { "payment.gatewayFee": actualGatewayFee } : {}),
         },
       },
       { new: true }
@@ -78,6 +81,15 @@ async function markPaid(reference, verified) {
   // if a previous process stopped after marking the order paid but before saving
   // every seller's payable amount.
   if (current?.payment?.status !== "paid") return null;
+
+  // Store Paystack's verified fee (pesewas -> GHS), not just Lumora's estimate.
+  // This is safe to repeat on webhook, buyer-return and scheduled reconciliation.
+  if (actualGatewayFee !== null) {
+    await ShopOrder.updateOne(
+      { _id: order._id, "payment.reference": reference, "payment.status": "paid" },
+      { $set: { "payment.gatewayFee": actualGatewayFee } }
+    );
+  }
 
   const commissionBps = Number(order.payment?.commissionBps ?? 0);
   const safeBps = Number.isInteger(commissionBps) && commissionBps >= 0 && commissionBps <= 10000 ? commissionBps : 0;
