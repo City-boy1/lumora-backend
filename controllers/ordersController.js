@@ -12,6 +12,7 @@ const { saveDisputePhotos, deleteDisputePhotos } = require("../middleware/upload
 const { getHiddenSellerIds } = require("../utils/visibility");
 const { startPayment, createReference } = require("../services/paymentService");
 const { calculateBuyerProcessingFee } = require("../services/paystackFee");
+const { COMMISSION_POLICY_VERSION, calculateProgressiveCommission } = require("../services/commissionPolicy");
 const { notifyCancelled } = require("../utils/orderNotify");
 const { notifyLowStock } = require("../utils/stockNotify");
 const { HttpError, asyncHandler } = require("../utils/validate");
@@ -288,6 +289,8 @@ exports.createOrder = asyncHandler(async (req, res) => {
         items: [],
       });
     }
+    const lineTotal = money(v.price * quantity);
+    const commission = calculateProgressiveCommission(lineTotal);
     groups.get(sid).items.push({
       product: p._id,
       variant: v._id,
@@ -298,12 +301,18 @@ exports.createOrder = asyncHandler(async (req, res) => {
       attributes: v.attributes instanceof Map ? Object.fromEntries(v.attributes) : (v.attributes && typeof v.attributes === "object" ? { ...v.attributes } : {}),
       unitPrice: v.price,
       quantity,
-      lineTotal: money(v.price * quantity),
+      lineTotal,
+      platformFee: commission.platformFee,
+      sellerAmount: commission.sellerAmount,
+      commissionRateBps: commission.effectiveRateBps,
+      commissionPolicyVersion: commission.policyVersion,
+      commissionBreakdown: commission.breakdown,
     });
   }
 
   const groupList = [...groups.values()];
   const itemsTotal = money(groupList.reduce((s, g) => s + g.items.reduce((t, i) => t + i.lineTotal, 0), 0));
+  const platformFeeTotal = money(groupList.reduce((s, g) => s + g.items.reduce((t, i) => t + Number(i.platformFee || 0), 0), 0));
   const deliveryFee = 0; // no delivery pricing yet; checkout says "confirmed on order"
   const grandTotal = money(itemsTotal + deliveryFee);
   const buyerCharge = calculateBuyerProcessingFee(grandTotal);
@@ -345,7 +354,8 @@ exports.createOrder = asyncHandler(async (req, res) => {
       method: input.payment.method,
       status: "pending",
       reference: createReference(orderId),
-      commissionBps: 1500,
+      commissionBps: itemsTotal > 0 ? Math.round((platformFeeTotal / itemsTotal) * 10000) : 0,
+      commissionPolicyVersion: COMMISSION_POLICY_VERSION,
       authorizationUrl: "",
       accessCode: "",
       amount: buyerCharge.totalAmount,
@@ -366,8 +376,8 @@ exports.createOrder = asyncHandler(async (req, res) => {
       store: g.store,
       items: g.items,
       subtotal: money(g.items.reduce((t, i) => t + i.lineTotal, 0)),
-      platformFee: money(money(g.items.reduce((t, i) => t + i.lineTotal, 0)) * payment.commissionBps / 10000),
-      sellerAmount: money(money(g.items.reduce((t, i) => t + i.lineTotal, 0)) - money(money(g.items.reduce((t, i) => t + i.lineTotal, 0)) * payment.commissionBps / 10000)),
+      platformFee: money(g.items.reduce((t, i) => t + Number(i.platformFee || 0), 0)),
+      sellerAmount: money(g.items.reduce((t, i) => t + Number(i.sellerAmount || 0), 0)),
       status: "placed",
       timeline: [{ status: "placed", at: now, note: "", by: buyerId }],
     }));
