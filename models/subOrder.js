@@ -109,6 +109,7 @@ subOrderSchema.index({ status: 1, "items.product": 1 });
 subOrderSchema.index({ buyer: 1, createdAt: -1 });
 subOrderSchema.index({ seller: 1, status: 1, createdAt: -1 });
 subOrderSchema.index({ status: 1, createdAt: 1 }); // auto-cancel job
+subOrderSchema.index({ status: 1, receivedAt: 1, deliveredAt: 1 }); // seven-day receipt auto-accept
 subOrderSchema.index({ payoutTransferReference: 1 }, { unique: true, partialFilterExpression: { payoutTransferReference: { $type: "string", $gt: "" } } });
 subOrderSchema.index({ "cancelRequest.status": 1, "cancelRequest.requestedAt": 1 }); // auto-approve job
 
