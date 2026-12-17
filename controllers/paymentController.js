@@ -134,53 +134,135 @@ exports.initializeForBuyer = asyncHandler(async (req, res) => {
     return res.status(200).json({ paymentStatus: "pending", authorizationUrl: order.payment.authorizationUrl });
   }
 
-  // A previous request may have reached Paystack even if LUMORA timed out.
-  // Verify the old reference before creating a fresh one; never blindly retry
-  // an ambiguous transaction and risk duplicate charges.
-  if (order.payment?.initializationStatus === "failed") {
+  const initState = order.payment?.initializationStatus || "not_started";
+  const initStartedAt = order.payment?.initializationStartedAt ? new Date(order.payment.initializationStartedAt).getTime() : 0;
+  const staleInitialization = initState === "initializing" && (!initStartedAt || Date.now() - initStartedAt >= 60_000);
+  if (initState === "initializing" && !staleInitialization) {
+    throw new HttpError(409, "Paystack checkout setup is already in progress. Wait a moment and refresh this page before trying again.");
+  }
+
+  // A timeout or process restart can happen after Paystack creates the transaction
+  // but before its checkout URL is saved. Verify the old reference before creating
+  // another one. Only final failed/abandoned states (or a confirmed 404) permit retry.
+  if (initState === "failed" || staleInitialization) {
+    const oldReference = order.payment.reference;
+    let previous = null;
     try {
-      const previous = await verifyPayment(order.payment.reference);
-      if (previous?.status === "success") {
-        await markPaid(order.payment.reference, previous);
-        return res.status(200).json({ paymentStatus: "paid", authorizationUrl: "" });
-      }
-      if (previous?.status === "pending" || previous?.status === "ongoing") {
-        throw new HttpError(409, "A payment request may already be active. Check your phone or Paystack before trying again.");
-      }
+      previous = await verifyPayment(oldReference);
     } catch (error) {
-      if (error instanceof HttpError) throw error;
-      if (error?.statusCode !== 404) throw new HttpError(503, "We could not safely check the previous payment. Please contact support before trying again.");
+      if (Number(error?.statusCode) !== 404) {
+        throw new HttpError(503, "We could not safely check the previous Paystack attempt. Please wait and try again; do not make another payment.");
+      }
     }
+    const providerStatus = String(previous?.status || "").toLowerCase();
+    if (providerStatus === "success") {
+      const paid = await markPaid(oldReference, previous);
+      if (!paid) throw new HttpError(409, "Paystack reported a payment, but its amount or currency did not match this order. Contact support before retrying.");
+      return res.status(200).json({ paymentStatus: "paid", authorizationUrl: "" });
+    }
+    if (previous && !["failed", "abandoned"].includes(providerStatus)) {
+      throw new HttpError(409, "Paystack still reports this payment attempt as " + (providerStatus || "unknown") + ". Do not start another payment. Refresh or contact support if the checkout page is no longer open.");
+    }
+
     const freshReference = createReference(order._id);
-    await ShopOrder.updateOne(
-      { _id: order._id, buyer: req.user.id, "payment.status": "pending", "payment.initializationStatus": "failed" },
-      { $set: { "payment.reference": freshReference, "payment.initializationStatus": "not_started" } }
+    const replaced = await ShopOrder.findOneAndUpdate(
+      {
+        _id: order._id,
+        buyer: req.user.id,
+        "payment.status": "pending",
+        "payment.reference": oldReference,
+        "payment.initializationStatus": initState,
+      },
+      { $set: {
+        "payment.reference": freshReference,
+        "payment.initializationStatus": "not_started",
+        "payment.initializationStartedAt": null,
+        "payment.authorizationUrl": "",
+        "payment.accessCode": "",
+      } },
+      { new: true }
     );
+    if (!replaced) {
+      const latest = await ShopOrder.findOne({ _id: order._id, buyer: req.user.id }).select("payment").lean();
+      if (latest?.payment?.status === "paid") return res.status(200).json({ paymentStatus: "paid", authorizationUrl: "" });
+      if (latest?.payment?.authorizationUrl) return res.status(200).json({ paymentStatus: "pending", authorizationUrl: latest.payment.authorizationUrl });
+      throw new HttpError(409, "The payment attempt changed while it was being checked. Refresh the order before trying again.");
+    }
     order.payment.reference = freshReference;
+    order.payment.initializationStatus = "not_started";
   }
 
   const buyer = await User.findById(req.user.id).select("email").lean();
   if (!buyer?.email) throw new HttpError(400, "Your account needs a valid email before checkout.");
-  const frontendUrl = (process.env.CLIENT_URL || process.env.CLIENT_ORIGIN || "http://localhost:5173").split(",")[0].replace(/\/+$/, "");
-  const checkout = await startPayment({
-    reference: order.payment.reference,
-    amount: order.payment?.amount ?? order.grandTotal,
-    email: buyer.email,
-    callbackUrl: `${frontendUrl}/orders/${order._id}/confirmation`,
-    method: order.payment.method,
-  });
-  await ShopOrder.updateOne(
-    { _id: order._id, buyer: req.user.id, "payment.status": "pending", "payment.authorizationUrl": "" },
+  const frontendUrl = (process.env.CLIENT_URL || process.env.CLIENT_ORIGIN || "http://localhost:5173").split(",")[0].replace(/\\/+$/, "");
+  const reference = order.payment.reference;
+
+  // Atomic claim prevents two browser tabs/retries from initializing the same order concurrently.
+  const claimed = await ShopOrder.findOneAndUpdate(
+    {
+      _id: order._id,
+      buyer: req.user.id,
+      "payment.status": "pending",
+      "payment.reference": reference,
+      "payment.initializationStatus": "not_started",
+      "payment.authorizationUrl": "",
+    },
+    { $set: { "payment.initializationStatus": "initializing", "payment.initializationStartedAt": new Date() } },
+    { new: true }
+  );
+  if (!claimed) {
+    const latest = await ShopOrder.findOne({ _id: order._id, buyer: req.user.id }).select("payment").lean();
+    if (latest?.payment?.status === "paid") return res.status(200).json({ paymentStatus: "paid", authorizationUrl: "" });
+    if (latest?.payment?.authorizationUrl) return res.status(200).json({ paymentStatus: "pending", authorizationUrl: latest.payment.authorizationUrl });
+    throw new HttpError(409, "Paystack checkout setup is already in progress. Wait a moment and refresh this page.");
+  }
+
+  let checkout;
+  try {
+    checkout = await startPayment({
+      reference,
+      amount: order.payment?.amount ?? order.grandTotal,
+      email: buyer.email,
+      callbackUrl: frontendUrl + "/orders/" + order._id + "/confirmation",
+      method: order.payment.method,
+    });
+  } catch (error) {
+    // Keep a recoverable state. The next attempt verifies this exact reference
+    // instead of blindly posting another initialization request.
+    await ShopOrder.updateOne(
+      { _id: order._id, buyer: req.user.id, "payment.reference": reference, "payment.initializationStatus": "initializing" },
+      { $set: { "payment.initializationStatus": "failed" } }
+    );
+    throw error;
+  }
+
+  if (String(checkout.reference) !== String(reference)) {
+    await ShopOrder.updateOne(
+      { _id: order._id, buyer: req.user.id, "payment.reference": reference, "payment.initializationStatus": "initializing" },
+      { $set: { "payment.initializationStatus": "failed" } }
+    );
+    throw new HttpError(502, "Paystack returned a different payment reference. The attempt needs reconciliation before retrying.");
+  }
+
+  const saved = await ShopOrder.findOneAndUpdate(
+    { _id: order._id, buyer: req.user.id, "payment.status": "pending", "payment.reference": reference, "payment.initializationStatus": "initializing" },
     { $set: {
       "payment.authorizationUrl": checkout.authorizationUrl,
       "payment.accessCode": checkout.accessCode,
       "payment.initializationStatus": "initialized",
-    } }
-  );
-  const fresh = await ShopOrder.findById(order._id).select("payment").lean();
+      "payment.initializationStartedAt": null,
+    } },
+    { new: true }
+  ).select("payment").lean();
+  if (!saved) {
+    const latest = await ShopOrder.findOne({ _id: order._id, buyer: req.user.id }).select("payment").lean();
+    if (latest?.payment?.status === "paid") return res.status(200).json({ paymentStatus: "paid", authorizationUrl: "" });
+    if (latest?.payment?.authorizationUrl) return res.status(200).json({ paymentStatus: "pending", authorizationUrl: latest.payment.authorizationUrl });
+    throw new HttpError(409, "Paystack created the checkout, but Lumora could not save its link. Refresh this order so the existing reference can be reconciled safely.");
+  }
   return res.status(200).json({
-    paymentStatus: fresh?.payment?.status || "pending",
-    authorizationUrl: fresh?.payment?.authorizationUrl || checkout.authorizationUrl,
+    paymentStatus: saved.payment?.status || "pending",
+    authorizationUrl: saved.payment?.authorizationUrl || checkout.authorizationUrl,
   });
 });
 
