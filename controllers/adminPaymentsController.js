@@ -905,6 +905,7 @@ exports.applyRefundEvent = async (reference, status, providerData = {}) => {
 
   if (status === "processed") {
     const session = await mongoose.startSession();
+    const promoReleases = [];
     let updated = null;
     try {
       await session.withTransaction(async () => {
@@ -930,6 +931,9 @@ exports.applyRefundEvent = async (reference, status, providerData = {}) => {
           const beforeSub = await SubOrder.findOne({ _id: allocation.subOrder, order: updated._id }).session(session).lean();
           if (!beforeSub) throw new Error("Refund allocation seller order was not found.");
           const fullSellerRefund = Number(beforeSub.refundedSubtotal || 0) + Number(allocation.amount || 0) >= Number(beforeSub.subtotal || 0) - 0.005;
+          if (fullSellerRefund && beforeSub.launchPromoApplied && !beforeSub.receivedAt) {
+            promoReleases.push({ seller: beforeSub.seller, order: updated._id });
+          }
           const applied = await SubOrder.updateOne(
             { _id: allocation.subOrder, order: updated._id },
             {
@@ -966,6 +970,14 @@ exports.applyRefundEvent = async (reference, status, providerData = {}) => {
     }
     if (!updated) return ShopOrder.findById(order._id);
 
+    for (const reservation of promoReleases) {
+      try {
+        const { releaseSellerLaunchOrder } = require("../services/sellerLaunchPromotion");
+        await releaseSellerLaunchOrder(reservation.seller, reservation.order);
+      } catch (error) {
+        console.error("founding seller promotion release after full refund failed:", error.message);
+      }
+    }
     await refreshRefundBlockedPayouts(updated._id);
     for (const allocation of refund.sellerAllocations || []) {
       const splitDispute = await Dispute.findOne({ subOrder: allocation.subOrder, status: "resolving_split", "resolution.refundReference": reference }).select("_id").lean();
