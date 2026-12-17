@@ -100,10 +100,10 @@ const parseVariants = (raw, allowedAttributes = []) => {
   for (const v of parsed) {
     const price = Number(v?.price);
     const stock = Number(v?.stock);
-    if (v?.price === "" || v?.price == null || !Number.isFinite(price) || price < 0) {
+    if (v?.price == null || (typeof v.price === "string" && v.price.trim() === "") || !Number.isFinite(price) || price < 0) {
       return { error: "Every option needs a valid price" };
     }
-    if (v?.stock === "" || v?.stock == null || !Number.isInteger(stock) || stock < 0) {
+    if (v?.stock == null || (typeof v.stock === "string" && v.stock.trim() === "") || !Number.isInteger(stock) || stock < 0) {
       return { error: "Every option needs a whole-number stock quantity" };
     }
 
