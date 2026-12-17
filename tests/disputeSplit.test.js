@@ -25,3 +25,18 @@ test("calculates the 15 percent platform commission from the seller's dispute sh
   assert.equal(result.sellerNetPayout, 34);
   assert.equal(result.buyerShareAmount + result.platformCommission + result.sellerNetPayout, 100);
 });
+
+
+test("uses the saved progressive commission snapshot for a dispute split", () => {
+  const result = calculateDisputeRefund({
+    remainingAmount: 100,
+    splitMode: "amount",
+    refundAmount: 60,
+    platformFeeRemaining: 8,
+  });
+  assert.equal(result.buyerShareAmount, 60);
+  assert.equal(result.sellerShareAmount, 40);
+  assert.equal(result.platformCommission, 3.2);
+  assert.equal(result.sellerNetPayout, 36.8);
+  assert.equal(result.buyerShareAmount + result.platformCommission + result.sellerNetPayout, 100);
+});
