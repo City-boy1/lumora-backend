@@ -64,6 +64,14 @@ async function cancelSubOrder({ filter, role, actorId, reason, sellerFault = fal
   }
 
   if (cancelled) {
+    if (cancelled.launchPromoApplied) {
+      try {
+        const { releaseSellerLaunchOrder } = require("./sellerLaunchPromotion");
+        await releaseSellerLaunchOrder(cancelled.seller, cancelled.order);
+      } catch (error) {
+        console.error("founding seller promotion reservation release failed:", error.message);
+      }
+    }
     try {
       const { refundCancelledSellerOrder } = require("./sellerOrderRefundService");
       await refundCancelledSellerOrder(cancelled._id, { actorId, actorRole: role, reason });
