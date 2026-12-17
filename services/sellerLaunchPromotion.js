@@ -20,6 +20,8 @@ function applyLaunchPromoToItems(items) {
   for (const item of items) {
     const feeCents = Math.round(Number(item.platformFee) * 100);
     if (!Number.isSafeInteger(feeCents) || feeCents < 0) throw new Error("Invalid item commission for launch promotion.");
+    item.commissionBeforePromo = feeCents / 100;
+    item.launchPromoDiscount = 0;
     originalCommissionCents += feeCents;
   }
   if (!Number.isSafeInteger(originalCommissionCents)) throw new Error("Promotion commission total is too large.");
