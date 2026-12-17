@@ -13,7 +13,7 @@ jobs:
   syntax:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -21,16 +21,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Apply compatible dependency security fixes
-        run: npm audit fix || true
-      - name: Replace vulnerable development file watcher
-        run: |
-          npm uninstall --save-dev nodemon
-          npm pkg set scripts.dev="node --watch server"
-      - name: Report dependency audit findings
-        run: |
-          npm audit --json > npm-audit.json || true
-          node -e 'const a=require("./npm-audit.json"); for (const [name,v] of Object.entries(a.vulnerabilities || {})) console.log(JSON.stringify({name,severity:v.severity,range:v.range,fixAvailable:v.fixAvailable,via:v.via.map(x=>typeof x==="string"?x:{title:x.title,url:x.url,range:x.range})}));'
+      - name: Audit production and development dependencies
+        run: npm audit --audit-level=low
       - run: npm run check
       - run: npm test
       - name: Commit updated dependency lockfile
