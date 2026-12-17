@@ -430,7 +430,8 @@ exports.createOrder = asyncHandler(async (req, res) => {
       processingFee: buyerCharge.processingFee,
       processingFeeRateBps: buyerCharge.rateBps,
       currency: "GHS",
-      initializationStatus: "not_started",
+      initializationStatus: "initializing",
+      initializationStartedAt: new Date(),
     };
 
     // 6. Create the order and one sub-order per seller
@@ -500,6 +501,7 @@ exports.createOrder = asyncHandler(async (req, res) => {
           "payment.authorizationUrl": checkout.authorizationUrl,
           "payment.accessCode": checkout.accessCode,
           "payment.initializationStatus": "initialized",
+          "payment.initializationStartedAt": null,
         } }
       );
       orderObj.payment.authorizationUrl = checkout.authorizationUrl;
@@ -509,7 +511,7 @@ exports.createOrder = asyncHandler(async (req, res) => {
       console.error("Paystack initialization failed for order", String(orderId), paymentError.message);
       await ShopOrder.updateOne(
         { _id: orderId, "payment.status": "pending" },
-        { $set: { "payment.initializationStatus": "failed" } }
+        { $set: { "payment.initializationStatus": "failed", "payment.initializationStartedAt": null } }
       );
       orderObj.payment.initializationStatus = "failed";
     }
