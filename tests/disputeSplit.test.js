@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { calculateDisputeRefund } = require("../services/disputeSplit");
 
-test("splits a dispute equally using its saved progressive commission snapshot", () => {
+test("splits a dispute equally", () => {
   assert.deepEqual(calculateDisputeRefund({ remainingAmount: 100, splitMode: "equal", platformFeeRemaining: 10 }), { refundAmount: 50, buyerShareAmount: 50, sellerShareAmount: 50, sellerGrossRemainder: 50, platformCommission: 5, sellerNetPayout: 45, splitMode: "equal", buyerSharePercent: 50 });
 });
 test("supports an explicit buyer/seller ratio", () => {
