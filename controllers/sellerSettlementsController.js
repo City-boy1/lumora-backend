@@ -35,7 +35,8 @@ exports.listMySettlements = asyncHandler(async (req, res) => {
     ]),
   ]);
 
-  const promotion = await getSellerLaunchPromotion(req.user.id);\n  const summary = Object.fromEntries(allowed.map((key) => [key, { count: 0, gross: 0, refunded: 0, net: 0 }]));
+  const promotion = await getSellerLaunchPromotion(req.user.id);
+  const summary = Object.fromEntries(allowed.map((key) => [key, { count: 0, gross: 0, refunded: 0, net: 0 }]));
   for (const item of totals) summary[item._id] = {
     count: item.count,
     gross: Number(item.gross || 0),
