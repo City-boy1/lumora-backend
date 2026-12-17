@@ -194,7 +194,7 @@ exports.initializeForBuyer = asyncHandler(async (req, res) => {
 
   const buyer = await User.findById(req.user.id).select("email").lean();
   if (!buyer?.email) throw new HttpError(400, "Your account needs a valid email before checkout.");
-  const frontendUrl = (process.env.CLIENT_URL || process.env.CLIENT_ORIGIN || "http://localhost:5173").split(",")[0].replace(/\\/+$/, "");
+  const frontendUrl = (process.env.CLIENT_URL || process.env.CLIENT_ORIGIN || "http://localhost:5173").split(",")[0].replace(/\/+$/, "");
   const reference = order.payment.reference;
 
   // Atomic claim prevents two browser tabs/retries from initializing the same order concurrently.
