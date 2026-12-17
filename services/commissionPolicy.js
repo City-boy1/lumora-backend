@@ -1,12 +1,12 @@
 const COMMISSION_POLICY_VERSION = "progressive_2026_12_v1";
 
-// Marginal commission bands, applied to each product line total in GHS.
+// Marginal commission bands, applied to each unit's product price in GHS.
 // First GHS 100: 10%; next GHS 400: 8%; next GHS 1,500: 6%;
 // the amount above GHS 2,000: 5%.
 const BANDS = [
   { limitCents: 10000, rateBps: 1000 },
-  { limitCents: 40000, rateBps: 800 },
-  { limitCents: 150000, rateBps: 600 },
+  { limitCents: 50000, rateBps: 800 },
+  { limitCents: 200000, rateBps: 600 },
   { limitCents: Number.POSITIVE_INFINITY, rateBps: 500 },
 ];
 
