@@ -9,6 +9,7 @@ const ShoppingCart = require("../models/cart");
 const UserSettings = require("../models/settings");
 const ShopOrder = require("../models/shopOrder");
 const SellerPayoutDestination = require("../models/sellerPayoutDestination");
+const DeletionRequest = require("../models/deletionRequest");
 const { hashPassword } = require("../utils/password");
 const { deleteAvatarFile } = require("../middleware/uploadAvatar");
 
@@ -59,6 +60,11 @@ async function closeAccount(user) {
     // retained bank/MoMo details behind.
     await session.withTransaction(async () => {
       await SellerPayoutDestination.deleteOne({ seller: id }, { session });
+      await DeletionRequest.updateMany(
+        { user: id },
+        { $set: { userName: "Deleted user", userEmail: "", reason: "" } },
+        { session }
+      );
       await Store.updateOne(
         { owner: id, status: "active" },
         { $set: { status: "suspended", suspendedAt: new Date(), suspensionReason: "Account closed" } },
