@@ -63,7 +63,7 @@ const handleRefreshToken = async (req, res) => {
     try {
         const tokenHash = hashToken(token);
 
-        const user = await User.findById(decoded.id)
+        const user = await User.findOne({ _id: decoded.id, deletedAt: { $exists: false } })
             .select("name email role avatar +refreshTokenHash +refreshTokenPrevHash +refreshTokenPrevUntil")
             .lean();
 
