@@ -172,6 +172,15 @@ async function autoAcceptDelivered() {
       { returnDocument: "after" }
     ).lean();
 
+    if (accepted?.launchPromoApplied) {
+      try {
+        const { completeSellerLaunchOrder } = require("../services/sellerLaunchPromotion");
+        await completeSellerLaunchOrder(accepted.seller, accepted.order, accepted.launchPromoDiscount);
+      } catch (error) {
+        console.error("founding seller promotion auto-accept completion failed:", error.message);
+      }
+    }
+
     // Recheck after the atomic acceptance. If a dispute raced with this job,
     // keep the seller allocation held for review rather than eligible.
     if (accepted && await Dispute.exists({ subOrder: sub._id, status: { $in: ["open", "resolving_refund", "resolving_split"] } })) {
