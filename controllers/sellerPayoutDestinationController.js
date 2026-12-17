@@ -201,7 +201,7 @@ exports.deleteMyPayoutDestination = async (req, res) => {
   // seller allocations still depend on it.
   const [liveProduct, unsettledAllocation] = await Promise.all([
     Product.exists({ createdBy: req.user.id, reviewStatus: "approved" }),
-    SubOrder.exists({ seller: req.user.id, status: { $ne: "cancelled" }, payoutStatus: { $nin: ["paid", "test_completed"] } }),
+    SubOrder.exists({ seller: req.user.id, status: { $ne: "cancelled" }, payoutStatus: { $nin: ["paid", "test_completed", "cancelled"] } }),
   ]);
   if (liveProduct || unsettledAllocation) {
     return res.status(409).json({
