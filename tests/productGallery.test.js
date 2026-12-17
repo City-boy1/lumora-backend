@@ -78,3 +78,25 @@ test("specification parser enforces the 20-item limit and safe field lengths", (
   assert.equal(result.specifications[0].label.length, 60);
   assert.equal(result.specifications[0].value.length, 180);
 });
+
+test("variant parser accepts valid integer and decimal prices including zero", () => {
+  for (const price of [0, "0", 10, "10.50", 999.99]) {
+    const result = parseVariants([{ color: "Default", size: "One size", price, stock: 0 }]);
+    assert.equal(result.error, undefined, String(price));
+    assert.equal(result.variants[0].price, Number(price));
+  }
+});
+
+test("variant parser rejects blank, negative, non-finite and non-numeric prices", () => {
+  for (const price of ["", "   ", -0.01, "-1", "NaN", "Infinity", "not-a-price", null, undefined]) {
+    const result = parseVariants([{ color: "Default", size: "One size", price, stock: 1 }]);
+    assert.match(result.error, /valid price/, String(price));
+  }
+});
+
+test("variant parser rejects fractional or negative stock but accepts zero stock", () => {
+  assert.equal(parseVariants([{ price: 12.5, stock: 0 }]).error, undefined);
+  for (const stock of ["", -1, 1.5, "1.2", "NaN"]) {
+    assert.match(parseVariants([{ price: 12.5, stock }]).error, /whole-number stock/);
+  }
+});
