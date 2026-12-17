@@ -46,6 +46,7 @@ exports.listMySettlements = asyncHandler(async (req, res) => {
 
   res.json({
     summary,
+    promotion,
     settlements: rows.map((s) => ({
       id: String(s._id),
       orderNumber: s.order?.orderNumber || "—",
