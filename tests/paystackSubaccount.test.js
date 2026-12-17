@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createSellerSubaccount } = require("../services/paymentService");
 
-test("creates a Ghana seller bank subaccount with the 15 percent platform share", async () => {
+test("creates a Ghana seller bank subaccount without applying a flat checkout commission", async () => {
   const previousKey = process.env.PAYSTACK_SECRET_KEY;
   const previousFetch = global.fetch;
   process.env.PAYSTACK_SECRET_KEY = "sk_test_mock";
@@ -16,7 +16,7 @@ test("creates a Ghana seller bank subaccount with the 15 percent platform share"
       businessName: "Seller Store",
       accountNumber: "012345678901",
       bankCode: "230100",
-      percentageCharge: 15,
+      percentageCharge: 0,
       contactName: "Seller Name",
       metadata: { sellerId: "seller-1" },
     });
@@ -24,7 +24,7 @@ test("creates a Ghana seller bank subaccount with the 15 percent platform share"
     const body = JSON.parse(request.options.body);
     assert.equal(body.settlement_bank, "230100");
     assert.equal(body.account_number, "012345678901");
-    assert.equal(body.percentage_charge, 15);
+    assert.equal(body.percentage_charge, 0);
     assert.equal(result.subaccountCode, "ACCT_test123");
   } finally {
     global.fetch = previousFetch;
