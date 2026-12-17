@@ -210,11 +210,19 @@ exports.createOrder = asyncHandler(async (req, res) => {
   // Same key from the same buyer = same order (double click, retry)
   const existing = await ShopOrder.findOne({ buyer: buyerId, idempotencyKey: input.key }).lean();
   if (existing) {
+    const paymentStatus = String(existing.payment?.status || "pending");
+    if (!["pending", "paid"].includes(paymentStatus)) {
+      throw new HttpError(409, "This checkout has already ended. Return to your cart and start a new order.");
+    }
+    const persistedSubOrders = await SubOrder.countDocuments({ order: existing._id });
+    if (persistedSubOrders < (existing.subOrders || []).length) {
+      throw new HttpError(409, "Your order is still being prepared. Wait a moment and retry; do not submit another payment.");
+    }
     const shaped = await fullOrder(existing);
     return res.status(200).json({
       order: shaped,
-      authorizationUrl: existing.payment?.authorizationUrl || "",
-      paymentStatus: existing.payment?.status || "pending",
+      authorizationUrl: paymentStatus === "pending" ? existing.payment?.authorizationUrl || "" : "",
+      paymentStatus,
       paymentInitializationStatus: existing.payment?.initializationStatus || "failed",
     });
   }
@@ -543,7 +551,22 @@ exports.createOrder = asyncHandler(async (req, res) => {
     // Two requests with the same key at once: the loser returns the winner's order
     if (err?.code === 11000 && err.keyPattern?.idempotencyKey) {
       const won = await ShopOrder.findOne({ buyer: buyerId, idempotencyKey: input.key }).lean();
-      if (won) return res.status(200).json({ order: await fullOrder(won) });
+      if (won) {
+        const paymentStatus = String(won.payment?.status || "pending");
+        if (!["pending", "paid"].includes(paymentStatus)) {
+          throw new HttpError(409, "This checkout has already ended. Return to your cart and start a new order.");
+        }
+        const persistedSubOrders = await SubOrder.countDocuments({ order: won._id });
+        if (persistedSubOrders < (won.subOrders || []).length) {
+          throw new HttpError(409, "Your order is still being prepared. Wait a moment and retry; do not submit another payment.");
+        }
+        return res.status(200).json({
+          order: await fullOrder(won),
+          authorizationUrl: paymentStatus === "pending" ? won.payment?.authorizationUrl || "" : "",
+          paymentStatus,
+          paymentInitializationStatus: won.payment?.initializationStatus || "failed",
+        });
+      }
     }
     throw err;
   }
