@@ -391,10 +391,11 @@ exports.getPayoutReadiness = asyncHandler(async (_req, res) => {
   ]);
   const canAttemptTransfers = payoutMode === PAYOUT_MODES.REGISTERED_AUTO && /^sk_(test|live)_/.test(key);
   res.json({ provider: "Paystack", payoutMode, keyMode, canAttemptTransfers, manualPayoutsEnabled: payoutMode === PAYOUT_MODES.STARTER_PIN,
+    starterCollectionLimitGhs: payoutMode === PAYOUT_MODES.STARTER_PIN ? 30000 : null,
     sellerPayoutEncryptionConfigured, confirmedSellerDestinations: destinations, eligibleSellerOrders: eligible,
     transfersProcessing: processing, transfersNeedingReview: needsReview,
     note: payoutMode === PAYOUT_MODES.STARTER_PIN
-      ? "Starter mode uses admin-confirmed external MoMo/bank payouts. Paystack Transfers are unavailable to Starter businesses."
+      ? "Starter mode uses admin-recorded external MoMo/bank payouts because Paystack Transfers are unavailable to Starter businesses. Ghana Starter accounts have a GHS 30,000 lifetime collection limit; upgrade to Registered Business before reaching it."
       : keyMode === "test" ? "Registered auto mode is using Paystack test credentials. No real money will move."
       : "Registered auto mode is selected. Paystack must have activated this business and enabled balance-funded Transfers." });
 });
