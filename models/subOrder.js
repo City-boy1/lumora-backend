@@ -72,7 +72,7 @@ const subOrderSchema = new Schema(
     autoReceivedAt: { type: Date, default: null },
     sellerAmount: { type: Number, default: 0, min: 0 },
     platformFee: { type: Number, default: 0, min: 0 },
-    launchPromoApplied: { type: Boolean, default: false },
+    commissionBeforePromo: { type: Number, default: 0, min: 0 },\n    launchPromoApplied: { type: Boolean, default: false },
     launchPromoDiscount: { type: Number, default: 0, min: 0 },
     launchPromoPolicyVersion: { type: String, default: "" },
     refundedSubtotal: { type: Number, default: 0, min: 0 },
