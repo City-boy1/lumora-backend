@@ -1,4 +1,4 @@
-function calculateDisputeRefund({ remainingAmount, splitMode = "amount", buyerSharePercent = 50, refundAmount, commissionBps = 1500 }) {
+function calculateDisputeRefund({ remainingAmount, splitMode = "amount", buyerSharePercent = 50, refundAmount, commissionBps = 1500, platformFeeRemaining }) {
   const remainingCents = Math.round(Number(remainingAmount) * 100);
   if (!Number.isSafeInteger(remainingCents) || remainingCents <= 0) throw new Error("No refundable seller balance remains.");
   let refundCents;
@@ -10,11 +10,22 @@ function calculateDisputeRefund({ remainingAmount, splitMode = "amount", buyerSh
   } else if (splitMode === "amount") refundCents = Math.round(Number(refundAmount) * 100);
   else throw new Error("Choose a valid dispute split.");
   if (!Number.isSafeInteger(refundCents) || refundCents <= 0 || refundCents > remainingCents) throw new Error("Refund amount must be within the remaining seller balance.");
-  const sellerGrossRemainder = (remainingCents - refundCents) / 100;
-  const bps = Number(commissionBps);
-  if (!Number.isInteger(bps) || bps < 0 || bps > 10000) throw new Error("Invalid platform commission.");
+
   const sellerGrossCents = remainingCents - refundCents;
-  const commissionCents = Math.round(sellerGrossCents * bps / 10000);
+  let commissionCents;
+  if (platformFeeRemaining !== undefined && platformFeeRemaining !== null) {
+    const feeCents = Math.round(Number(platformFeeRemaining) * 100);
+    if (!Number.isSafeInteger(feeCents) || feeCents < 0 || feeCents > remainingCents) throw new Error("Invalid remaining platform commission snapshot.");
+    commissionCents = remainingCents
+      ? Math.min(sellerGrossCents, Math.round(sellerGrossCents * feeCents / remainingCents))
+      : 0;
+  } else {
+    const bps = Number(commissionBps);
+    if (!Number.isInteger(bps) || bps < 0 || bps > 10000) throw new Error("Invalid platform commission.");
+    commissionCents = Math.min(sellerGrossCents, Math.round(sellerGrossCents * bps / 10000));
+  }
+
+  const sellerGrossRemainder = sellerGrossCents / 100;
   const platformCommission = commissionCents / 100;
   const sellerNetPayout = (sellerGrossCents - commissionCents) / 100;
   return {
