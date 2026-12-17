@@ -11,4 +11,10 @@ function calculateBuyerProcessingFee(baseAmount) {
   return { baseAmount: baseCents / 100, processingFee: (grossCents - baseCents) / 100, totalAmount: grossCents / 100, rateBps: FEE_BPS };
 }
 
-module.exports = { FEE_BPS, calculateBuyerProcessingFee };
+function gatewayFeeFromPesewas(value) {
+  const pesewas = Number(value);
+  if (!Number.isSafeInteger(pesewas) || pesewas < 0) return null;
+  return pesewas / 100;
+}
+
+module.exports = { FEE_BPS, calculateBuyerProcessingFee, gatewayFeeFromPesewas };
