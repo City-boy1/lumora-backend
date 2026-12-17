@@ -279,12 +279,12 @@ exports.createOrder = asyncHandler(async (req, res) => {
   // confirmed payout details at the final checkout boundary; legacy approved
   // products cannot bypass the onboarding rule if a destination was removed.
   const sellerIds = [...new Set([...merged.values()].map((m) => String(m.p.createdBy)))];
-  const [stores, users, payoutOwners] = await Promise.all([
+  const [stores, users] = await Promise.all([
     Store.find({ owner: { $in: sellerIds } }).select("owner name logo").lean(),
     User.find({ _id: { $in: sellerIds } }).select("name role").lean(),
     User.find({ _id: { $in: sellerIds } }).select("_id role").lean(),
   ]);
-  const sellerOwnerIds = payoutOwners.filter((owner) => owner.role !== "admin").map((owner) => owner._id);
+  const sellerOwnerIds = users.filter((owner) => owner.role !== "admin").map((owner) => owner._id);
   const confirmedDestinations = sellerOwnerIds.length
     ? await SellerPayoutDestination.find({
         seller: { $in: sellerOwnerIds },
