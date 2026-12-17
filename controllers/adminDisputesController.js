@@ -387,7 +387,7 @@ exports.resolveDisputeSplit = asyncHandler(async (req, res) => {
       splitMode: req.body?.splitMode || "amount",
       buyerSharePercent: req.body?.buyerSharePercent,
       refundAmount: req.body?.buyerShareAmount,
-      commissionBps: Number(order.payment?.commissionBps ?? 1500),
+      commissionBps: Number(order.payment?.commissionBps ?? 0),
       platformFeeRemaining: Math.max(0, Number(sub.platformFee || 0) - Number(sub.refundedPlatformFee || 0)),
     });
   } catch (error) { throw new HttpError(400, error.message); }
