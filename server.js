@@ -76,7 +76,11 @@ app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } }));
 // CORS: CLIENT_ORIGIN can hold one address or several separated by commas.
 // Requests with no Origin header (server to server, such as a payment webhook) are allowed through;
 // browsers always send one.
-const allowedOrigins = (process.env.CLIENT_ORIGIN || "http://localhost:5173")
+const allowedOrigins = [
+  process.env.CLIENT_ORIGIN || "http://localhost:5173",
+  process.env.CLIENT_PREVIEW_ORIGINS || "",
+]
+  .join(",")
   .split(",")
   .map((s) => s.trim().replace(/\/+$/, ""))
   .filter(Boolean);
