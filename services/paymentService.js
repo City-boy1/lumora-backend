@@ -153,7 +153,7 @@ async function listPayoutProviders({ method }) {
     .filter((item) => item.name && item.code);
 }
 
-async function createSellerSubaccount({ businessName, accountNumber, bankCode, percentageCharge = 15, email = "", contactName = "", phone = "", metadata = {} }) {
+async function createSellerSubaccount({ businessName, accountNumber, bankCode, percentageCharge = 0, email = "", contactName = "", phone = "", metadata = {} }) {
   if (!businessName || !/^\d{6,20}$/.test(String(accountNumber)) || !/^\d{1,10}$/.test(String(bankCode))) {
     throw new Error("A verified Ghana bank account is required to create a seller subaccount.");
   }
