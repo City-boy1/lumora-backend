@@ -1,4 +1,6 @@
 const SellerPayoutDestination = require("../models/sellerPayoutDestination");
+const Product = require("../models/product");
+const SubOrder = require("../models/subOrder");
 const { encrypt, decrypt } = require("../services/payoutDestinationCrypto");
 const { logAudit } = require("../utils/audit");
 const { listPayoutProviders, createTransferRecipient, createSellerSubaccount, resolveBankAccount } = require("../services/paymentService");
@@ -221,6 +223,19 @@ exports.saveMyPayoutDestination = async (req, res) => {
 };
 
 exports.deleteMyPayoutDestination = async (req, res) => {
+  // Never let a seller remove the destination while live products or unpaid
+  // seller allocations still depend on it.
+  const [liveProduct, unsettledAllocation] = await Promise.all([
+    Product.exists({ createdBy: req.user.id, reviewStatus: "approved" }),
+    SubOrder.exists({ seller: req.user.id, status: { $ne: "cancelled" }, payoutStatus: { $ne: "paid" } }),
+  ]);
+  if (liveProduct || unsettledAllocation) {
+    return res.status(409).json({
+      code: "PAYOUT_DESTINATION_IN_USE",
+      message: "Payout details cannot be removed while you have live products or unsettled orders. Hide or remove your live products and wait for outstanding seller balances to be settled first.",
+    });
+  }
+
   const existing = await SellerPayoutDestination.findOne({ seller: req.user.id }).select("updatedBySellerAt updatedAt").lean();
   if (existing) {
     const nextEditableAt = getNextEditableAt(existing);
