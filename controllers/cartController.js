@@ -143,9 +143,14 @@ exports.resolveCart = asyncHandler(async (req, res) => {
 
   for (const line of lines) {
     const p = byId.get(line.productId);
-    if (!p) continue; // deleted: drops out of the cart
-
     const base = { productId: line.productId, color: line.color, size: line.size, ...(line.variantId ? { variantId: line.variantId } : {}) };
+    if (!p) {
+      // Keep deleted products visible as removable unavailable lines. Silently
+      // omitting them strands the buyer with a non-empty cart they cannot clear.
+      unavailable.push({ ...base, quantity: line.quantity, title: "Unavailable item", image: "", unitPrice: 0, stock: 0, unavailable: true, reason: "This item is no longer available" });
+      continue;
+    }
+
     const visible = p.reviewStatus === "approved" && !hidden.has(String(p.createdBy));
 
     if (!visible) {
