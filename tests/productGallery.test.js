@@ -96,7 +96,7 @@ test("variant parser rejects blank, negative, non-finite and non-numeric prices"
 
 test("variant parser rejects fractional or negative stock but accepts zero stock", () => {
   assert.equal(parseVariants([{ price: 12.5, stock: 0 }]).error, undefined);
-  for (const stock of ["", -1, 1.5, "1.2", "NaN"]) {
+  for (const stock of ["", "   ", -1, 1.5, "1.2", "NaN"]) {
     assert.match(parseVariants([{ price: 12.5, stock }]).error, /whole-number stock/);
   }
 });
