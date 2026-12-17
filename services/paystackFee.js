@@ -12,6 +12,7 @@ function calculateBuyerProcessingFee(baseAmount) {
 }
 
 function gatewayFeeFromPesewas(value) {
+  if (value === null || value === undefined || (typeof value === "string" && value.trim() === "")) return null;
   const pesewas = Number(value);
   if (!Number.isSafeInteger(pesewas) || pesewas < 0) return null;
   return pesewas / 100;
