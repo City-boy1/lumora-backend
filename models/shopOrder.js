@@ -39,7 +39,6 @@ const orderSchema = new Schema(
       deliveryAmount: { type: Number, default: 0, min: 0 },
       processingFeeAmount: { type: Number, default: 0, min: 0 },
       currency: { type: String, default: "GHS" },
-      cartClearedAt: Date, // idempotency marker; updated atomically with cart cleanup
       status: { type: String, enum: ["pending", "processing", "needs_attention", "processed", "failed", "pending_review"], default: "pending" },
       reason: { type: String, default: "", maxlength: 300 },
       adminNote: { type: String, default: "", maxlength: 500 },
@@ -76,6 +75,7 @@ const orderSchema = new Schema(
       processingFeeRateBps: { type: Number, default: 0, min: 0, max: 1000 },
       gatewayFee: { type: Number, default: 0, min: 0 },
       currency: { type: String, default: "GHS" },
+      cartClearedAt: Date, // idempotency marker; updated atomically with cart cleanup
     },
   },
   { timestamps: true }
