@@ -322,6 +322,15 @@ exports.finalizeSplitDispute = async (disputeId) => {
   if (!completed) return { skipped: true, reason: "Split dispute state changed during finalization." };
   await refreshParentDisputeStatus(order._id);
 
+  if (updatedSub?.launchPromoApplied && sellerNet > 0) {
+    try {
+      const { completeSellerLaunchOrder } = require("../services/sellerLaunchPromotion");
+      await completeSellerLaunchOrder(updatedSub.seller, order._id, updatedSub.launchPromoDiscount);
+    } catch (error) {
+      console.error("founding seller promotion split-dispute completion failed:", error.message);
+    }
+  }
+
   let payout = null;
   if (sellerNet > 0) {
     try {
