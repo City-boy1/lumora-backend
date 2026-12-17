@@ -657,7 +657,17 @@ exports.confirmReceived = asyncHandler(async (req, res) => {
   if (order.payment?.status !== "paid") {
     throw new HttpError(409, "Payment for this order has not been confirmed yet.");
   }
-  if (sub.receivedAt) return res.status(200).json({ ok: true, receivedAt: sub.receivedAt }); // already done
+  if (sub.receivedAt) {
+    if (sub.launchPromoApplied) {
+      try {
+        const { completeSellerLaunchOrder } = require("../services/sellerLaunchPromotion");
+        await completeSellerLaunchOrder(sub.seller, order._id, sub.launchPromoDiscount);
+      } catch (error) {
+        console.error("founding seller promotion completion reconciliation failed:", error.message);
+      }
+    }
+    return res.status(200).json({ ok: true, receivedAt: sub.receivedAt });
+  }
   if (!inWindow(sub)) {
     throw new HttpError(409, `The ${CONFIRM_WINDOW_DAYS}-day window to confirm this order has passed.`);
   }
@@ -698,6 +708,15 @@ exports.confirmReceived = asyncHandler(async (req, res) => {
     { returnDocument: "after" }
   ).lean();
   if (!updated && !sub.receivedAt) throw new HttpError(409, "This order changed. Refresh and try again.");
+  const receivedSub = updated || sub;
+  if (receivedSub.launchPromoApplied) {
+    try {
+      const { completeSellerLaunchOrder } = require("../services/sellerLaunchPromotion");
+      await completeSellerLaunchOrder(receivedSub.seller, order._id, receivedSub.launchPromoDiscount);
+    } catch (error) {
+      console.error("founding seller promotion completion failed:", error.message);
+    }
+  }
   let payoutAction = null;
   try {
     const { executeSellerPayout } = require("../services/sellerPayoutTransferService");
