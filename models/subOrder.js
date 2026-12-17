@@ -13,6 +13,18 @@ const itemSchema = new Schema(
     unitPrice: Number,
     quantity: Number,
     lineTotal: Number,
+    platformFee: { type: Number, default: 0, min: 0 },
+    sellerAmount: { type: Number, default: 0, min: 0 },
+    commissionRateBps: { type: Number, default: 0, min: 0, max: 10000 },
+    commissionPolicyVersion: { type: String, default: "" },
+    commissionBreakdown: [{
+      fromGhs: Number,
+      toGhs: { type: Number, default: null },
+      rateBps: Number,
+      amountGhs: Number,
+      commissionGhs: Number,
+      _id: false,
+    }],
   },
   { _id: false }
 );
