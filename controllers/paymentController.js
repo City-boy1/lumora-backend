@@ -9,6 +9,7 @@ const ShoppingCart = require("../models/cart");
 const { notifyOrderPlaced } = require("../utils/orderNotify");
 const { HttpError, asyncHandler } = require("../utils/validate");
 const { gatewayFeeFromPesewas } = require("../services/paystackFee");
+const { expectedTransferAmountPesewas } = require("../services/payoutTransferApproval");
 
 function amountInPesewas(value) {
   return Math.round(Number(value) * 100);
@@ -389,7 +390,7 @@ exports.transferApproval = async (req, res) => {
     if (!order || order.payment?.status !== "paid" || dispute || sub.refundStatus === "failed" || !destination || destination.status !== "confirmed" || !destination.sellerConfirmedAt) return res.status(400).json({});
     const activeRefund = (order.refunds || []).some((refund) => ["pending", "processing", "needs_attention", "pending_review"].includes(refund.status) && (refund.sellerAllocations || []).some((allocation) => String(allocation.subOrder) === String(sub._id)));
     if (activeRefund) return res.status(400).json({});
-    const expectedAmount = Math.round(Math.max(0, Number(sub.sellerAmount || 0) - Number(sub.refundedSellerAmount || 0)) * 100);
+    const expectedAmount = expectedTransferAmountPesewas(sub);
     if (amount !== expectedAmount || expectedAmount <= 0) return res.status(400).json({});
 
     let recipientId = String(destination.paystackRecipientId || "");
