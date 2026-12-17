@@ -3,7 +3,7 @@ const Product = require("../models/product");
 const SubOrder = require("../models/subOrder");
 const { encrypt, decrypt } = require("../services/payoutDestinationCrypto");
 const { logAudit } = require("../utils/audit");
-const { listPayoutProviders, createTransferRecipient, createSellerSubaccount, resolveBankAccount } = require("../services/paymentService");
+const { listPayoutProviders, createTransferRecipient, resolveBankAccount } = require("../services/paymentService");
 const { PAYOUT_MODES, getPayoutMode } = require("../services/payoutMode");
 
 const clean = (value, max = 100) => typeof value === "string" ? value.trim().slice(0, max) : "";
@@ -80,7 +80,7 @@ exports.saveMyPayoutDestination = async (req, res) => {
   if (accountName.length < 2) return res.status(400).json({ message: "Enter the account holder's name." });
 
   const existing = await SellerPayoutDestination.findOne({ seller: req.user.id })
-    .select("+accountNumberEncrypted +accountNameEncrypted +paystackSubaccountCode +paystackSubaccountId");
+    .select("+accountNumberEncrypted +accountNameEncrypted");
   if (!accountNumber && existing && existing.method === method && existing.providerName === providerName) {
     accountNumber = decrypt(existing.accountNumberEncrypted);
   }
@@ -90,7 +90,7 @@ exports.saveMyPayoutDestination = async (req, res) => {
 
   const sameExistingDetailsForLock = existing && existing.method === method && existing.providerCode === providerCode &&
     decrypt(existing.accountNumberEncrypted) === accountNumber;
-  if (existing && !sameExistingDetailsForLock && ((existing.recipientRegistrationStatus === "created" && existing.paystackRecipientCode) || existing.paystackSubaccountCode)) {
+  if (existing && !sameExistingDetailsForLock && (existing.recipientRegistrationStatus === "created" && existing.paystackRecipientCode)) {
     const nextEditableAt = getNextEditableAt(existing);
     if (nextEditableAt && nextEditableAt.getTime() > Date.now()) {
       return res.status(429).json({
@@ -137,32 +137,7 @@ exports.saveMyPayoutDestination = async (req, res) => {
     ? { recipientCode: existing.paystackRecipientCode, recipientId: existing.paystackRecipientId || "" }
     : null);
 
-  let subaccount = null;
-  let subaccountRegistrationStatus = method === "mobile_money" ? "unsupported_mobile_money" : "failed";
-  if (method === "bank") {
-    const sameExistingBank = existing && existing.method === "bank" && existing.providerCode === providerCode &&
-      decrypt(existing.accountNumberEncrypted) === accountNumber;
-    if (sameExistingBank && existing.paystackSubaccountCode) {
-      subaccount = { subaccountCode: existing.paystackSubaccountCode, subaccountId: existing.paystackSubaccountId || "" };
-      subaccountRegistrationStatus = "created";
-    } else {
-      try {
-        subaccount = await createSellerSubaccount({
-          businessName: providerName + " · " + accountName,
-          accountNumber,
-          bankCode: providerCode,
-          percentageCharge: 15,
-          email: req.user.email || "",
-          contactName: accountName,
-          metadata: { sellerId: String(req.user.id), payoutMethod: method, escrowAttached: false },
-        });
-        subaccountRegistrationStatus = "created";
-      } catch (error) {
-        console.error("Paystack seller subaccount registration failed:", error.message);
-        subaccountRegistrationStatus = "failed";
-      }
-    }
-  }
+
 
   const now = new Date();
   const payload = {
@@ -181,9 +156,6 @@ exports.saveMyPayoutDestination = async (req, res) => {
     recipientRegistrationStatus: savedRecipient ? "created" : recipientError ? "failed" : "not_started",
     paystackRecipientCode: savedRecipient?.recipientCode || "",
     paystackRecipientId: savedRecipient?.recipientId || "",
-    paystackSubaccountCode: subaccount?.subaccountCode || "",
-    paystackSubaccountId: subaccount?.subaccountId || "",
-    subaccountRegistrationStatus,
     ownershipMatchStatus: "matched",
     manualReviewStatus: "approved",
     verificationMethod: "seller_phone_otp",
