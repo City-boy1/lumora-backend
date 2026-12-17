@@ -17,6 +17,7 @@ const itemSchema = new Schema(
     sellerAmount: { type: Number, default: 0, min: 0 },
     commissionRateBps: { type: Number, default: 0, min: 0, max: 10000 },
     commissionPolicyVersion: { type: String, default: "" },
+    launchPromoDiscount: { type: Number, default: 0, min: 0 },
     commissionBreakdown: [{
       fromGhs: Number,
       toGhs: { type: Number, default: null },
@@ -71,6 +72,9 @@ const subOrderSchema = new Schema(
     autoReceivedAt: { type: Date, default: null },
     sellerAmount: { type: Number, default: 0, min: 0 },
     platformFee: { type: Number, default: 0, min: 0 },
+    launchPromoApplied: { type: Boolean, default: false },
+    launchPromoDiscount: { type: Number, default: 0, min: 0 },
+    launchPromoPolicyVersion: { type: String, default: "" },
     refundedSubtotal: { type: Number, default: 0, min: 0 },
     refundedSellerAmount: { type: Number, default: 0, min: 0 },
     refundedPlatformFee: { type: Number, default: 0, min: 0 },
