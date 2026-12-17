@@ -42,12 +42,11 @@ const productSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-productSchema.pre("validate", function syncVariantTotals(next) {
+productSchema.pre("validate", function syncVariantTotals() {
   const variants = this.variants || [];
   this.minPrice = variants.length ? Math.min(...variants.map((v) => Number(v.price) || 0)) : 0;
   this.maxPrice = variants.length ? Math.max(...variants.map((v) => Number(v.price) || 0)) : 0;
   this.totalStock = variants.reduce((sum, v) => sum + (Number(v.stock) || 0), 0);
-  next();
 });
 
 productSchema.index({ reviewStatus: 1, createdAt: -1, _id: -1 });
