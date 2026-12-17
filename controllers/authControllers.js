@@ -66,7 +66,7 @@ const handleLogin = async (req, res) => {
             .update(refreshToken)
             .digest("hex");
 
-        await User.updateOne({ _id: foundUser._id }, { $set: { refreshTokenHash } });
+        await User.updateOne({ _id: foundUser._id }, { $set: { refreshTokenHash, refreshTokenPrevHash: null, refreshTokenPrevUntil: null } });
 
         res.cookie("refreshToken", refreshToken, {
             httpOnly: true,
