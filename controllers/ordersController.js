@@ -282,7 +282,6 @@ exports.createOrder = asyncHandler(async (req, res) => {
   const [stores, users] = await Promise.all([
     Store.find({ owner: { $in: sellerIds } }).select("owner name logo").lean(),
     User.find({ _id: { $in: sellerIds } }).select("name role").lean(),
-    User.find({ _id: { $in: sellerIds } }).select("_id role").lean(),
   ]);
   const sellerOwnerIds = users.filter((owner) => owner.role !== "admin").map((owner) => owner._id);
   const confirmedDestinations = sellerOwnerIds.length
