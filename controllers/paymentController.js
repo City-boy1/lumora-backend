@@ -70,16 +70,25 @@ async function markPaid(reference, verified) {
   if (current?.payment?.status !== "paid") return null;
 
   const commissionBps = Number(order.payment?.commissionBps ?? 0);
-  const safeBps = Number.isInteger(commissionBps) && commissionBps >= 0 && commissionBps <= 5000 ? commissionBps : 0;
-  const subs = await SubOrder.find({ order: order._id }).select("_id subtotal payoutStatus receivedAt status").lean();
+  const safeBps = Number.isInteger(commissionBps) && commissionBps >= 0 && commissionBps <= 10000 ? commissionBps : 0;
+  const hasProductCommissionSnapshot = !!order.payment?.commissionPolicyVersion;
+  const subs = await SubOrder.find({ order: order._id }).select("_id subtotal platformFee sellerAmount payoutStatus receivedAt status").lean();
   for (const sub of subs) {
-    const platformFee = Math.round((Number(sub.subtotal) * safeBps / 10000) * 100) / 100;
-    const sellerAmount = Math.max(0, Math.round((Number(sub.subtotal) - platformFee) * 100) / 100);
     const payoutStatus = sub.status === "cancelled" ? "held"
       : sub.status === "delivered" && sub.receivedAt ? "eligible" : "not_ready";
+    // New orders carry immutable product-level commission snapshots. Never
+    // overwrite those amounts on a webhook retry. Legacy orders without a
+    // policy version retain their original order-level commission calculation.
+    const set = { payoutStatus };
+    if (!hasProductCommissionSnapshot) {
+      const platformFee = Math.round((Number(sub.subtotal) * safeBps / 10000) * 100) / 100;
+      const sellerAmount = Math.max(0, Math.round((Number(sub.subtotal) - platformFee) * 100) / 100);
+      set.platformFee = platformFee;
+      set.sellerAmount = sellerAmount;
+    }
     await SubOrder.updateOne(
       { _id: sub._id, order: order._id, payoutStatus: { $nin: ["queued", "paid"] } },
-      { $set: { sellerAmount, platformFee, payoutStatus } }
+      { $set: set }
     );
   }
   await clearPurchasedCart(order, await SubOrder.find({ order: order._id }).select("items").lean());
