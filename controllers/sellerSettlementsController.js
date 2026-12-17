@@ -1,6 +1,7 @@
 const mongoose = require("mongoose");
 const SubOrder = require("../models/subOrder");
 const ShopOrder = require("../models/shopOrder");
+const { getSellerLaunchPromotion } = require("../services/sellerLaunchPromotion");
 const { asyncHandler, HttpError } = require("../utils/validate");
 
 exports.listMySettlements = asyncHandler(async (req, res) => {
@@ -18,7 +19,7 @@ exports.listMySettlements = asyncHandler(async (req, res) => {
       .sort({ createdAt: -1, _id: -1 })
       .skip((page - 1) * limit)
       .limit(limit)
-      .select("order createdAt subtotal sellerAmount platformFee refundedSubtotal refundedSellerAmount refundedPlatformFee sellerFeeDeduction refundStatus refundReference refundAmount payoutStatus payoutTransferReference payoutTransferStatus payoutTransferFailureReason payoutPaidAt status deliveredAt receivedAt receivedBy autoReceivedAt")
+      .select("order createdAt subtotal sellerAmount platformFee launchPromoApplied launchPromoDiscount refundedSubtotal refundedSellerAmount refundedPlatformFee sellerFeeDeduction refundStatus refundReference refundAmount payoutStatus payoutTransferReference payoutTransferStatus payoutTransferFailureReason payoutPaidAt status deliveredAt receivedAt receivedBy autoReceivedAt")
       .populate({ path: "order", select: "orderNumber payment.status payment.refundStatus payment.commissionBps" })
       .lean(),
     SubOrder.countDocuments(filter),
@@ -34,7 +35,7 @@ exports.listMySettlements = asyncHandler(async (req, res) => {
     ]),
   ]);
 
-  const summary = Object.fromEntries(allowed.map((key) => [key, { count: 0, gross: 0, refunded: 0, net: 0 }]));
+  const promotion = await getSellerLaunchPromotion(req.user.id);\n  const summary = Object.fromEntries(allowed.map((key) => [key, { count: 0, gross: 0, refunded: 0, net: 0 }]));
   for (const item of totals) summary[item._id] = {
     count: item.count,
     gross: Number(item.gross || 0),
@@ -49,7 +50,7 @@ exports.listMySettlements = asyncHandler(async (req, res) => {
       orderNumber: s.order?.orderNumber || "—",
       createdAt: s.createdAt,
       subtotal: Number(s.subtotal || 0),
-      commissionBps: Number(s.order?.payment?.commissionBps ?? 1500),
+      commissionBps: Number(s.subtotal || 0) > 0 ? Math.round(Number(s.platformFee || 0) / Number(s.subtotal) * 10000) : 0,
       platformFee: Number(s.platformFee || 0),
       sellerGross: Number(s.sellerAmount || 0),
       refundedSellerAmount: Number(s.refundedSellerAmount || 0),
