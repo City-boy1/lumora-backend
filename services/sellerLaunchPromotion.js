@@ -168,6 +168,7 @@ module.exports = {
   ORDERS_PER_SELLER,
   MAX_DISCOUNT_PER_ORDER,
   calculateLaunchPromoDiscount,
+  applyLaunchPromoToItems,
   enrollSeller,
   reserveSellerLaunchOrder,
   completeSellerLaunchOrder,
