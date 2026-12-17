@@ -2,16 +2,17 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { calculateProgressiveCommission, COMMISSION_POLICY_VERSION } = require("../services/commissionPolicy");
 
-test("applies the progressive marginal rates to the agreed examples", () => {
-  assert.equal(calculateProgressiveCommission(100).platformFee, 10);
-  assert.equal(calculateProgressiveCommission(500).platformFee, 42);
-  assert.equal(calculateProgressiveCommission(1000).platformFee, 72);
-  assert.equal(calculateProgressiveCommission(3000).platformFee, 182);
+test("applies the agreed flat 15% marketplace commission", () => {
+  assert.equal(calculateProgressiveCommission(100).platformFee, 15);
+  assert.equal(calculateProgressiveCommission(500).platformFee, 75);
+  assert.equal(calculateProgressiveCommission(1000).platformFee, 150);
+  assert.equal(calculateProgressiveCommission(3000).platformFee, 450);
 });
 
-test("returns seller net and a stable policy snapshot", () => {
+test("returns the seller's 85% net and a stable policy snapshot", () => {
   const result = calculateProgressiveCommission(500);
-  assert.equal(result.sellerAmount, 458);
+  assert.equal(result.sellerAmount, 425);
+  assert.equal(result.effectiveRateBps, 1500);
   assert.equal(result.policyVersion, COMMISSION_POLICY_VERSION);
   assert.equal(result.platformFee + result.sellerAmount, result.amount);
 });
@@ -27,15 +28,9 @@ test("rejects invalid commission inputs", () => {
   assert.throws(() => calculateProgressiveCommission(Number.NaN), /valid non-negative/);
 });
 
-test("applies the final 5% marginal band only above GHS 2,000", () => {
-  assert.equal(calculateProgressiveCommission(2000).platformFee, 132);
-  assert.equal(calculateProgressiveCommission(2001).platformFee, 132.05);
-  assert.equal(calculateProgressiveCommission(2500).platformFee, 157);
-});
-
-test("commission is calculated from unit price so quantity does not move a unit into a higher band", () => {
+test("commission is 15% of the full unit price regardless of quantity", () => {
   const oneUnit = calculateProgressiveCommission(100);
   const quantity = 2;
-  assert.equal(oneUnit.platformFee * quantity, 20);
-  assert.equal(oneUnit.sellerAmount * quantity, 180);
+  assert.equal(oneUnit.platformFee * quantity, 30);
+  assert.equal(oneUnit.sellerAmount * quantity, 170);
 });
