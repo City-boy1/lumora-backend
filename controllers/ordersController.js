@@ -6,6 +6,7 @@ const User = require("../models/user");
 const ShoppingCart = require("../models/cart");
 const ShopOrder = require("../models/shopOrder");
 const SubOrder = require("../models/subOrder");
+const SellerPayoutDestination = require("../models/sellerPayoutDestination");
 const Dispute = require("../models/dispute");
 const { notifyDisputeOpened } = require("../utils/disputeNotify");
 const { saveDisputePhotos, deleteDisputePhotos } = require("../middleware/uploadDisputePhotos");
@@ -274,14 +275,37 @@ exports.createOrder = asyncHandler(async (req, res) => {
     throw new HttpError(409, `${[...problems].join(" ")} Please review your cart.`);
   }
 
-  // 4. Group by seller, with snapshots
+  // 4. Group by seller, with snapshots. A live seller must still have
+  // confirmed payout details at the final checkout boundary; legacy approved
+  // products cannot bypass the onboarding rule if a destination was removed.
   const sellerIds = [...new Set([...merged.values()].map((m) => String(m.p.createdBy)))];
-  const [stores, users] = await Promise.all([
+  const [stores, users, payoutOwners] = await Promise.all([
+    Store.find({ owner: { $in: sellerIds } }).select("owner name logo").lean(),
+    User.find({ _id: { $in: sellerIds } }).select("name role").lean(),
+    User.find({ _id: { $in: sellerIds } }).select("_id role").lean(),
+  ]);
+  const sellerOwnerIds = payoutOwners.filter((owner) => owner.role !== "admin").map((owner) => owner._id);
+  const confirmedDestinations = sellerOwnerIds.length
+    ? await SellerPayoutDestination.find({
+        seller: { $in: sellerOwnerIds },
+        status: "confirmed",
+        sellerConfirmedAt: { $ne: null },
+      }).select("seller").lean()
+    : [];
+  const confirmedSellerIds = new Set(confirmedDestinations.map((destination) => String(destination.seller)));
+  const missingPayoutOwners = sellerOwnerIds.filter((ownerId) => !confirmedSellerIds.has(String(ownerId)));
+  if (missingPayoutOwners.length) {
+    const missingStores = stores.filter((store) => missingPayoutOwners.includes(String(store.owner))).map((store) => store.name);
+    const sellerLabel = missingStores.length ? missingStores.join(", ") : "One or more sellers";
+    throw new HttpError(409, sellerLabel + " must confirm payout details before this order can be placed. Remove the affected item(s) or try again later.");
+  }
+
+  const [storesForGroups, usersForGroups] = await Promise.all([
     Store.find({ owner: { $in: sellerIds } }).select("owner name logo").lean(),
     User.find({ _id: { $in: sellerIds } }).select("name").lean(),
   ]);
-  const storeBy = new Map(stores.map((s) => [String(s.owner), s]));
-  const nameBy = new Map(users.map((u) => [String(u._id), u.name]));
+  const storeBy = new Map(storesForGroups.map((s) => [String(s.owner), s]));
+  const nameBy = new Map(usersForGroups.map((u) => [String(u._id), u.name]));
 
   const orderId = new mongoose.Types.ObjectId();
   const groups = new Map();
