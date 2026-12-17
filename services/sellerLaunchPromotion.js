@@ -14,6 +14,37 @@ function calculateLaunchPromoDiscount(platformCommission) {
   return Math.min(cents, MAX_DISCOUNT_PER_ORDER * 100) / 100;
 }
 
+function applyLaunchPromoToItems(items) {
+  if (!Array.isArray(items)) throw new Error("Promotion items must be an array.");
+  let originalCommissionCents = 0;
+  for (const item of items) {
+    const feeCents = Math.round(Number(item.platformFee) * 100);
+    if (!Number.isSafeInteger(feeCents) || feeCents < 0) throw new Error("Invalid item commission for launch promotion.");
+    originalCommissionCents += feeCents;
+  }
+  if (!Number.isSafeInteger(originalCommissionCents)) throw new Error("Promotion commission total is too large.");
+
+  const discountCents = Math.min(originalCommissionCents, MAX_DISCOUNT_PER_ORDER * 100);
+  let remainingDiscountCents = discountCents;
+  for (const item of items) {
+    const feeCents = Math.round(Number(item.platformFee) * 100);
+    const itemDiscountCents = Math.min(feeCents, remainingDiscountCents);
+    const sellerCents = Math.round(Number(item.sellerAmount) * 100);
+    if (!Number.isSafeInteger(sellerCents) || sellerCents < 0) throw new Error("Invalid seller allocation for launch promotion.");
+    item.commissionBeforePromo = feeCents / 100;
+    item.platformFee = (feeCents - itemDiscountCents) / 100;
+    item.sellerAmount = (sellerCents + itemDiscountCents) / 100;
+    item.launchPromoDiscount = itemDiscountCents / 100;
+    remainingDiscountCents -= itemDiscountCents;
+    if (remainingDiscountCents === 0) break;
+  }
+  return {
+    originalCommission: originalCommissionCents / 100,
+    discount: discountCents / 100,
+    netCommission: (originalCommissionCents - discountCents) / 100,
+  };
+}
+
 async function enrollSeller(sellerId) {
   const existing = await SellerLaunchPromotion.findOne({ seller: sellerId }).lean();
   if (existing) return existing;
