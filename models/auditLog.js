@@ -16,11 +16,14 @@ const auditLogSchema = new Schema(
     targetLabel: { type: String, default: "", maxlength: 160 }, // e.g. store name, order number
     reason: { type: String, default: "", maxlength: 500 },
     meta: { type: Schema.Types.Mixed, default: {} },
+    retentionClass: { type: String, enum: ["protected_5y", "standard_2y"], default: "standard_2y" },
+    expiresAt: { type: Date, default: null },
   },
   { timestamps: { createdAt: true, updatedAt: false } }
 );
 
 auditLogSchema.index({ createdAt: -1 });
+auditLogSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 auditLogSchema.index({ action: 1, createdAt: -1 });
 auditLogSchema.index({ actor: 1, createdAt: -1 });
 auditLogSchema.index({ source: 1, createdAt: -1 });

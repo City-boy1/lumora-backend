@@ -16,6 +16,7 @@ const {
 const { listSellers, suspendSeller, reinstateSeller } = require("../controllers/sellerAdminController");
 const { listDisputes, resolveDispute, resolveDisputeSplit } = require("../controllers/adminDisputesController");
 const { listAudit } = require("../controllers/auditController");
+const { getSystemHealth, listIncidents, updateIncident } = require("../controllers/incidentController");
 const { listPaymentOversight, getPaymentDetail, reconcileBuyerPayment, getPayoutReadiness, listSellerPayouts, initiateSellerTransfer, finalizeSellerTransfer, retrySellerTransfer, reconcileSellerTransfer, queueSellerPayout, recordSellerPayoutPaid, initiateOrderRefund, retryOrderRefund, reconcileOrderRefund, recordManualRefundPaid, listRefundBanks } = require("../controllers/adminPaymentsController");
 const { listSellerOpenOrders, adminCancelSubOrder } = require("../controllers/adminOrdersController");
 const { listDeletionRequests, resolveDeletionRequest } = require("../controllers/adminDeletionsController");
@@ -97,6 +98,10 @@ router.post("/sub-orders/:id/payout/initiate", disputeWriteLimiter, initiateSell
 router.post("/sub-orders/:id/payout/finalize", disputeWriteLimiter, finalizeSellerTransfer);
 router.post("/sub-orders/:id/payout/retry", disputeWriteLimiter, retrySellerTransfer);
 router.post("/sub-orders/:id/payout/reconcile", disputeWriteLimiter, reconcileSellerTransfer);
+
+router.get("/health", getSystemHealth);
+router.get("/incidents", listIncidents);
+router.patch("/incidents/:id/status", updateIncident);
 
 router.get("/audit", listAudit);
 

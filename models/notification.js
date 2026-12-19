@@ -27,7 +27,8 @@ const notificationSchema = new mongoose.Schema({
             "product_review",
             "store_suspended",
             "store_reinstated",
-            "general"
+            "general",
+            "system_alert"
         ],
         default: "general"
     },

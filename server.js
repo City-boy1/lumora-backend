@@ -6,6 +6,10 @@ const cors = require("cors");
 const helmet = require("helmet");
 const { rateLimit } = require("express-rate-limit");
 const mongoose = require("mongoose");
+const { randomUUID } = require("crypto");
+const AuditLog = require("./models/auditLog");
+const Incident = require("./models/incident");
+const { createIncident, resolveIncidentFingerprint, safeText } = require("./services/incidentService");
 
 const Auth = require("./routes/auth");
 const Product = require("./routes/product");
@@ -60,6 +64,16 @@ function checkEnv() {
 // 2 if you also use Cloudflare). Without this every user looks like one IP address.
 const proxyHops = Number(process.env.TRUST_PROXY ?? (isProd ? 1 : 0));
 if (Number.isInteger(proxyHops) && proxyHops > 0) app.set("trust proxy", proxyHops);
+
+// Correlate requests with server logs and incident records.
+app.use((req, res, next) => {
+  req.id = String(req.headers["x-request-id"] || randomUUID()).slice(0, 100);
+  res.setHeader("X-Request-Id", req.id);
+  res.on("finish", () => {
+    if (res.statusCode >= 500 && !req._incidentReported) createIncident({ fingerprint: `http:${req.method}:${req.route?.path || req.path}:${res.statusCode}`, type: "http_5xx_response", title: "Backend returned a server error", description: `${req.method} ${req.path} returned HTTP ${res.statusCode}.`, severity: "warning", source: "api", requestId: req.id, details: { method: req.method, path: req.path, status: res.statusCode } });
+  });
+  next();
+});
 
 // Health check for the host. Placed before everything else so it is never rate limited.
 app.get("/healthz", (req, res) => {
@@ -170,11 +184,21 @@ app.use((err, req, res, next) => {
   if (err?.name === "CastError") return res.status(400).json({ message: "Invalid request" });
   if (err?.name === "ValidationError") return res.status(400).json({ message: "Some fields are invalid" });
   if (typeof err?.name === "string" && err.name.startsWith("Mongo")) {
-    console.error(err);
-    return res.status(500).json({ message: "Something went wrong. Please try again." });
+    req._incidentReported = true;
+    createIncident({ fingerprint: `api:${req.method}:${req.route?.path || req.path}:${err.name}`, type: "database_request_failed", title: "Database request failed", description: safeText(err.message || "MongoDB request failed").slice(0, 500), severity: "critical", source: "database", requestId: req.id, details: { method: req.method, path: req.path, errorName: err.name } });
+    console.error(JSON.stringify({ level: "error", requestId: req.id, method: req.method, path: req.path, errorName: err.name, message: safeText(err.message || "MongoDB request failed").slice(0, 500) }));
+    return res.status(500).json({ message: "Something went wrong. Please try again.", requestId: req.id });
   }
 
   if (err) {
+    const status = Number(err.status) >= 400 && Number(err.status) < 600 ? Number(err.status) : 400;
+    if (status >= 500) {
+      req._incidentReported = true;
+      const databaseFailure = typeof err?.name === "string" && err.name.startsWith("Mongo");
+      createIncident({ fingerprint: `api:${req.method}:${req.route?.path || req.path}:${err.name || "error"}`, type: databaseFailure ? "database_request_failed" : "api_request_failed", title: databaseFailure ? "Database request failed" : "Backend request failed", description: safeText(err.message || "An unexpected server error occurred.").slice(0, 500), severity: databaseFailure ? "critical" : "warning", source: databaseFailure ? "database" : "api", requestId: req.id, details: { method: req.method, path: req.path, status, errorName: err.name || "Error" } });
+      console.error(JSON.stringify({ level: "error", requestId: req.id, method: req.method, path: req.path, status, errorName: err.name || "Error", message: safeText(err.message || "Request failed").slice(0, 500) }));
+      return res.status(500).json({ message: "Something went wrong. Please try again.", requestId: req.id });
+    }
     // Legacy behaviour kept so existing upload filters and controllers keep working.
     // TODO: once every controller is reviewed, make unknown errors a generic 500.
     console.error(err);
@@ -192,6 +216,8 @@ async function start() {
   checkStorageEnv();
 
   await ConnectDB();
+  // Ensure TTL and query indexes exist. Legacy audit records without expiresAt are preserved.
+  await Promise.all([AuditLog.createIndexes(), Incident.createIndexes()]);
   // Make sure we really are connected (works whether or not ConnectDB returns a promise).
   await Promise.race([
     mongoose.connection.asPromise(),
@@ -202,6 +228,7 @@ async function start() {
   server = app.listen(PORT, () => {
     console.log(`Server running on port ${PORT}`);
     require("./jobs/orderJobs").start(); // only after the database is ready
+    require("./jobs/monitoringJobs").start();
   });
 }
 
@@ -223,11 +250,23 @@ function shutdown(signal) {
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 process.on("SIGINT", () => shutdown("SIGINT"));
 
+mongoose.connection.on("disconnected", () => {
+  if (server) createIncident({ fingerprint: "monitor:database:disconnected", type: "database_unavailable", title: "Database connection unavailable", description: "MongoDB disconnected while the backend was running.", severity: "critical", source: "database" });
+});
+mongoose.connection.on("connected", () => {
+  resolveIncidentFingerprint("monitor:database:disconnected", "MongoDB connection has been restored.");
+});
+
 process.on("unhandledRejection", (reason) => {
-  // Logged, not fatal: much of the app does best-effort work (notifications, emails).
-  console.error("Unhandled promise rejection:", reason);
+  const message = safeText(reason?.message || reason || "Unhandled promise rejection").slice(0, 500);
+  console.error("Unhandled promise rejection:", message);
+  createIncident({ fingerprint: `process:unhandled-rejection:${reason?.name || "promise"}`, type: "unhandled_rejection", title: "Unhandled backend promise rejection", description: message, severity: "critical", source: "system", details: { errorName: reason?.name || "Error" } });
 });
 process.on("uncaughtException", (err) => {
-  console.error("Uncaught exception:", err);
-  process.exit(1); // state is unknown; let the process manager restart it
+  console.error("Uncaught exception:", safeText(err?.message || "Uncaught exception"));
+  // Best-effort persistence; still exit so Render can restart the crashed process.
+  Promise.race([
+    createIncident({ fingerprint: `process:uncaught:${err?.name || "error"}`, type: "uncaught_exception", title: "Backend process crashed", description: safeText(err?.message || "Uncaught exception").slice(0, 500), severity: "critical", source: "system", details: { errorName: err?.name || "Error" } }),
+    new Promise((resolve) => setTimeout(resolve, 1500)),
+  ]).finally(() => process.exit(1));
 });

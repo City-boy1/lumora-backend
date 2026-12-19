@@ -14,6 +14,10 @@ const BATCH = 100;
 
 let timer = null;
 let running = false;
+let lastStartedAt = null;
+let lastFinishedAt = null;
+let lastSuccessAt = null;
+const jobFailures = {};
 
 const orderFor = async (sub) =>
   (await ShopOrder.findById(sub.order).select("orderNumber").lean()) || { _id: sub.order, orderNumber: "" };
@@ -243,6 +247,8 @@ async function runPayoutAutomation() {
 async function runOrderJobs() {
   if (running) return;
   running = true;
+  lastStartedAt = new Date();
+  let cycleFailed = false;
   try {
     // Isolate job failures: one broken queue must not prevent unrelated
     // payment reconciliation, expiry, delivery acceptance or payout recovery.
@@ -254,12 +260,23 @@ async function runOrderJobs() {
       ["seller payout automation", runPayoutAutomation],
     ];
     for (const [label, task] of tasks) {
-      try { await task(); }
-      catch (error) { console.error(`order job failed (${label}):`, error.message); }
+      try { await task(); delete jobFailures[label]; require("../services/incidentService").resolveIncidentFingerprint(`job:${label}`, "The background job completed successfully on a later run."); }
+      catch (error) {
+        cycleFailed = true;
+        jobFailures[label] = { at: new Date(), message: String(error.message || "Job failed").slice(0, 300) };
+        console.error(`order job failed (${label}):`, error.message);
+        require("../services/incidentService").createIncident({ fingerprint: `job:${label}`, type: "background_job_failed", title: `Background job failed: ${label}`, description: String(error.message || "Background job failed").slice(0, 500), severity: "critical", source: "jobs", details: { job: label } });
+      }
     }
   } finally {
+    lastFinishedAt = new Date();
+    if (!cycleFailed) lastSuccessAt = lastFinishedAt;
     running = false;
   }
+}
+
+function getJobHealth() {
+  return { enabled: process.env.RUN_JOBS !== "false", running, lastStartedAt, lastFinishedAt, lastSuccessAt, failures: jobFailures };
 }
 
 function start() {
@@ -269,4 +286,4 @@ function start() {
   timer.unref?.();
 }
 
-module.exports = { start, runOrderJobs };
+module.exports = { start, runOrderJobs, getJobHealth };
