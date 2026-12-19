@@ -52,7 +52,7 @@ async function cancelSubOrder({ filter, role, actorId, reason, sellerFault = fal
       if (order?.payment?.status === "pending" && all.every((row) => row.status === "cancelled")) {
         await ShopOrder.updateOne(
           { _id: sub.order, "payment.status": "pending" },
-          { $set: { "payment.status": "cancelled" } },
+          { $set: { "payment.status": "cancelled", orderStatus: "CANCELLED" } },
           { session }
         );
       }

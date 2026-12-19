@@ -118,7 +118,7 @@ async function expireUnpaidCheckouts() {
     const remaining = await SubOrder.countDocuments({ order: order._id, status: { $ne: "cancelled" } });
     if (remaining === 0) {
       await ShopOrder.updateOne(
-        { _id: order._id, "payment.status": "pending" },
+        { _id: order._id, "payment.status": { $in: ["pending", "cancelled"] } },
         { $set: { "payment.status": "cancelled", "payment.initializationStatus": "failed", orderStatus: "CANCELLED" } }
       );
     }

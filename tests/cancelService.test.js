@@ -1,0 +1,15 @@
+const test=require("node:test"),assert=require("node:assert/strict"),path=require("node:path"),Module=require("node:module");
+const file=path.resolve(__dirname,"../services/cancelService.js");
+let rows,parent,updates,stock,service;
+const chain=v=>({select(){return this},session(){return this},lean:async()=>v});
+const original=Module._load;
+const fakeMongoose={startSession:async()=>({withTransaction:async fn=>fn(),endSession:async()=>{}})};
+const fakeSub={findOneAndUpdate(f,u){const r=rows.find(x=>x._id===f._id&&x.status===f.status);if(!r)return chain(null);r.status=u.$set.status;return chain({...r,...u.$set})},find(){return{select(){return{session(){return{lean:async()=>rows.map(x=>({status:x.status}))}}}}}},updateOne:async()=>({matchedCount:1,modifiedCount:1})};
+const fakeShop={findById(){return chain({payment:{status:parent.payment.status}})},updateOne:async(f,u)=>{updates.push({f,u});for(const [k,v] of Object.entries(u.$set)){if(k==="payment.status")parent.payment.status=v;else parent[k]=v}return{matchedCount:1,modifiedCount:1}}};
+Module._load=function(req,p,isMain){if(req==="mongoose")return fakeMongoose;if(p?.filename===file&&req==="../models/product")return{updateOne:async()=>{stock++;return{matchedCount:1,modifiedCount:1}}};if(p?.filename===file&&req==="../models/subOrder")return fakeSub;if(p?.filename===file&&req==="../models/shopOrder")return fakeShop;if(p?.filename===file&&req==="./sellerOrderRefundService")return{refundCancelledSellerOrder:async()=>({ok:true})};return original.call(this,req,p,isMain)};
+delete require.cache[file];service=require(file);
+function reset(status="pending",siblings=1){rows=Array.from({length:siblings},(_,i)=>({_id:"sub-"+i,order:"order-1",seller:"seller-"+i,status:"placed",items:[{product:"p",variant:"v",quantity:1}]}));parent={payment:{status},orderStatus:status==="paid"?"PAID_HELD":"PENDING_PAYMENT"};updates=[];stock=0}
+test.beforeEach(()=>reset());
+test("last unpaid seller allocation closes parent order",async()=>{await service.cancelSubOrder({filter:{_id:"sub-0",order:"order-1",status:"placed"},role:"system",reason:"expired"});assert.equal(rows[0].status,"cancelled");assert.equal(stock,1);assert.equal(parent.payment.status,"cancelled");assert.equal(parent.orderStatus,"CANCELLED");assert.equal(updates.length,1)});
+test("one cancellation leaves multi-seller parent open while another allocation remains",async()=>{reset("pending",2);await service.cancelSubOrder({filter:{_id:"sub-0",order:"order-1",status:"placed"},role:"system",reason:"cancelled"});assert.equal(rows[1].status,"placed");assert.equal(parent.payment.status,"pending");assert.equal(parent.orderStatus,"PENDING_PAYMENT");assert.equal(updates.length,0)});
+test("cancellation never downgrades a paid parent order",async()=>{reset("paid");await service.cancelSubOrder({filter:{_id:"sub-0",order:"order-1",status:"placed"},role:"admin",reason:"admin cancellation"});assert.equal(parent.payment.status,"paid");assert.equal(parent.orderStatus,"PAID_HELD");assert.equal(updates.length,0)});
