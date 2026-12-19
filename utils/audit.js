@@ -2,10 +2,10 @@ const AuditLog = require("../models/auditLog");
 const User = require("../models/user");
 const AUDIT_AREAS = {
   security: ["login_success", "login_failed", "logout", "password_changed", "password_reset", "account_created"],
-  sellers: ["seller_suspended", "seller_reinstated", "seller_order_status_updated", "seller_cancel_request_responded", "seller_dispute_replied"],
+  sellers: ["seller_suspended", "seller_reinstated", "seller_order_status_updated", "seller_cancel_request_responded", "seller_dispute_replied", "seller_store_visibility_changed"],
   disputes: ["dispute_resolved", "dispute_split_staged", "dispute_split_resolved", "buyer_problem_reported", "dispute_refund_failed"],
-  orders: ["buyer_order_created", "buyer_order_cancelled", "buyer_order_cancel_requested", "buyer_order_received", "buyer_order_auto_received", "checkout_expired", "order_cancelled_by_admin"],
-  products: ["product_approved", "product_rejected", "seller_product_created", "seller_product_updated", "seller_product_deleted"],
+  orders: ["buyer_order_created", "buyer_order_cancelled", "buyer_order_cancel_requested", "buyer_order_received", "buyer_order_auto_received", "checkout_expired", "seller_cancel_request_auto_approved", "seller_order_auto_cancelled", "order_cancelled_by_admin"],
+  products: ["product_approved", "product_rejected", "seller_product_created", "seller_product_updated", "seller_product_deleted", "review_created", "review_updated", "review_deleted"],
   categories: ["category_created", "category_updated", "category_deleted"],
   accounts: ["deletion_approved", "deletion_declined", "profile_updated", "account_deletion_requested", "account_deletion_cancelled"],
   stores: ["store_created", "store_updated", "payout_destination_saved", "payout_destination_deleted"],
