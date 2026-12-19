@@ -2,6 +2,7 @@ const SubOrder = require("../models/subOrder");
 const ShopOrder = require("../models/shopOrder");
 const Dispute = require("../models/dispute");
 const { verifyPayment } = require("../services/paymentService");
+const { logAudit } = require("../utils/audit");
 const { cancelSubOrder } = require("../services/cancelService");
 const { REQUEST_AUTO_APPROVE_HOURS, AUTO_CANCEL_HOURS } = require("../utils/cancelReasons");
 const { notifyCancelRequestAnswered, notifyAutoCancelled } = require("../utils/cancelNotify");
@@ -79,7 +80,7 @@ async function expireUnpaidCheckouts() {
     "payment.status": "pending",
     createdAt: { $lte: cutoff },
     "payment.reference": { $type: "string", $ne: "" },
-  }).select("_id payment.reference payment.initializationStatus").sort({ createdAt: 1 }).limit(BATCH).lean();
+  }).select("_id orderNumber buyer payment.reference payment.initializationStatus").sort({ createdAt: 1 }).limit(BATCH).lean();
 
   for (const order of candidates) {
     let verified;
@@ -117,10 +118,11 @@ async function expireUnpaidCheckouts() {
     // success is still accepted by markPaid() and routed into refund handling.
     const remaining = await SubOrder.countDocuments({ order: order._id, status: { $ne: "cancelled" } });
     if (remaining === 0) {
-      await ShopOrder.updateOne(
+      const closed = await ShopOrder.updateOne(
         { _id: order._id, "payment.status": { $in: ["pending", "cancelled"] } },
         { $set: { "payment.status": "cancelled", "payment.initializationStatus": "failed", orderStatus: "CANCELLED" } }
       );
+      if (closed.modifiedCount) await logAudit(null, { action: "checkout_expired", actorId: order.buyer, actorRole: "buyer", source: "system", targetType: "order", targetId: order._id, targetLabel: order.orderNumber || String(order._id), meta: { reason: "Paystack confirmed failed or abandoned checkout; reserved stock released." } });
     }
   }
 }
@@ -171,6 +173,8 @@ async function autoAcceptDelivered() {
       },
       { returnDocument: "after" }
     ).lean();
+
+    if (accepted) await logAudit(null, { action: "buyer_order_auto_received", actorId: accepted.buyer, actorRole: "buyer", source: "system", targetType: "sub_order", targetId: accepted._id, targetLabel: String(accepted.order), meta: { payoutStatus: accepted.payoutStatus, acceptedAfterDays: 7 } });
 
     if (accepted?.launchPromoApplied) {
       try {
