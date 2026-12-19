@@ -296,6 +296,10 @@ exports.verifyForBuyer = asyncHandler(async (req, res) => {
   const verified = await verifyPayment(reference);
   const paid = await markPaid(reference, verified);
   if (!paid) {
+    const providerStatus = String(verified?.status || "").toLowerCase();
+    if (["failed", "abandoned"].includes(providerStatus)) {
+      await logAudit(req, { action: "payment_failed", actorId: req.user.id, actorRole: "buyer", source: "system", targetType: "order", targetId: order._id, targetLabel: order.orderNumber, severity: "warning", meta: { providerStatus } });
+    }
     return res.status(409).json({ ok: false, paymentStatus: verified?.status || "pending", message: "Paystack has not confirmed this payment yet." });
   }
   return res.status(200).json({ ok: true, paymentStatus: "paid" });
