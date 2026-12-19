@@ -4,6 +4,7 @@ const Review = require("../models/review");
 const SubOrder = require("../models/subOrder");
 const { notifyReview } = require("../utils/reviewNotify");
 const { HttpError, asyncHandler } = require("../utils/validate");
+const { logAudit } = require("../utils/audit");
 
 const shape = (r) => ({
   _id: r._id,
@@ -85,6 +86,7 @@ exports.createReview = asyncHandler(async (req, res) => {
 
   await recalc(id);
   await notifyReview({ product: { _id: id, title: product.title }, rating, sellerId: product.createdBy });
+  await logAudit(req, { action: "review_created", targetType: "product", targetId: id, targetLabel: product.title, meta: { rating, commentLength: comment.length } });
 
   return res.status(201).json({ review: shape(review.toObject()) });
 });
@@ -102,6 +104,8 @@ exports.updateMyReview = asyncHandler(async (req, res) => {
   if (!review) throw new HttpError(404, "You haven't reviewed this product yet.");
 
   await recalc(id);
+  const product = await Product.findById(id).select("title").lean();
+  await logAudit(req, { action: "review_updated", targetType: "product", targetId: id, targetLabel: product?.title || String(id), meta: { rating, commentLength: comment.length } });
   return res.status(200).json({ review: shape(review) });
 });
 
@@ -112,5 +116,7 @@ exports.deleteMyReview = asyncHandler(async (req, res) => {
   if (r.deletedCount === 0) throw new HttpError(404, "You haven't reviewed this product yet.");
 
   await recalc(id);
+  const product = await Product.findById(id).select("title").lean();
+  await logAudit(req, { action: "review_deleted", targetType: "product", targetId: id, targetLabel: product?.title || String(id) });
   return res.status(200).json({ ok: true });
 });
