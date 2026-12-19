@@ -218,5 +218,6 @@ exports.deleteMyPayoutDestination = async (req, res) => {
     }
   }
   await SellerPayoutDestination.deleteOne({ seller: req.user.id });
+  await logAudit(req, { action: "payout_destination_deleted", targetType: "seller_payout_destination", targetId: existing?._id || req.user.id, targetLabel: "Seller payout destination" });
   res.json({ message: "Payout details removed. Add and confirm new details before publishing products again." });
 };

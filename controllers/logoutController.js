@@ -1,5 +1,6 @@
 const User = require('../models/user')
 const crypto = require('crypto');
+const { logAudit } = require('../utils/audit');
 
 const cookieOptions = {
     httpOnly: true,
@@ -24,11 +25,13 @@ const handleLogout = async (req,res) => {
     res.clearCookie('refreshToken', cookieOptions);
 
     try {
-        // Revoke if the cookie is the current token OR the one just rotated out (grace window).
+        // Snapshot the actor before revoking the token, without recording the token itself.
+        const actor = await User.findOne({ $or: [{ refreshTokenHash: tokenHash }, { refreshTokenPrevHash: tokenHash }] }).select("_id name role").lean();
         await User.updateOne(
             { $or: [{ refreshTokenHash: tokenHash }, { refreshTokenPrevHash: tokenHash }] },
             { $set: { refreshTokenHash: null, refreshTokenPrevHash: null, refreshTokenPrevUntil: null } }
         );
+        if (actor) await logAudit(req, { action: "logout", actorId: actor._id, actorName: actor.name, actorRole: actor.role, targetType: "account", targetId: actor._id, targetLabel: actor.name, source: "security" });
     } catch (err) {
         console.error('logout:', err);
         return res.status(500).json({ message: 'Server Error' });

@@ -3,6 +3,7 @@ const DeletionRequest = require("../models/deletionRequest");
 const Notification = require("../models/notification");
 const { countBlockers } = require("../services/accountClosure");
 const { HttpError, asyncHandler } = require("../utils/validate");
+const { logAudit } = require("../utils/audit");
 
 const shape = async (r) => {
   const b = await countBlockers(r.user);
@@ -58,6 +59,7 @@ exports.create = asyncHandler(async (req, res) => {
     console.error("deletion notification failed:", e.message); // the request itself already exists
   }
 
+  await logAudit(req, { action: "account_deletion_requested", targetType: "account", targetId: user._id, targetLabel: user.name, reason: reason || "No reason supplied", meta: { role: user.role } });
   res.status(201).json({ request: await shape(request.toObject()) });
 });
 
@@ -69,5 +71,6 @@ exports.cancel = asyncHandler(async (req, res) => {
     { returnDocument: "after" }
   );
   if (!r) throw new HttpError(404, "You have no pending request");
+  await logAudit(req, { action: "account_deletion_cancelled", targetType: "account", targetId: req.user.id, targetLabel: "Account deletion request" });
   res.json({ ok: true });
 });

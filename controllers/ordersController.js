@@ -20,6 +20,7 @@ const { notifyLowStock } = require("../utils/stockNotify");
 const { HttpError, asyncHandler } = require("../utils/validate");
 const { hasCartPriceChanged } = require("../utils/cartPricing");
 const { cancelSubOrder: cancelSubOrderNow } = require("../services/cancelService");
+const { logAudit } = require("../utils/audit");
 const { BUYER_REASONS, resolveReason, shapeCancelRequest } = require("../utils/cancelReasons");
 const { notifyCancelRequest } = require("../utils/cancelNotify");
 
@@ -533,6 +534,7 @@ exports.createOrder = asyncHandler(async (req, res) => {
     // Stock notifications may be sent when the reservation is made.
     // Order notifications are sent only after Paystack verifies payment.
     await notifyLowStock(reserved);
+    await logAudit(req, { action: "buyer_order_created", targetType: "order", targetId: orderObj._id, targetLabel: orderObj.orderNumber, meta: { paymentStatus: orderObj.payment?.status || "pending", sellerCount: subs.length, itemCount: subs.reduce((n, sub) => n + (sub.items || []).length, 0) } });
 
     return res.status(201).json({
       order: shapeOrder(orderObj, subs),
@@ -643,6 +645,7 @@ exports.cancelSubOrder = asyncHandler(async (req, res) => {
     if (!sub) throw new HttpError(409, "The seller just confirmed this order. You can send a cancellation request instead.");
 
     await notifyCancelled({ order, sub, buyerId: req.user.id });
+    await logAudit(req, { action: "buyer_order_cancelled", targetType: "sub_order", targetId: sub._id, targetLabel: order.orderNumber, reason, meta: { status: sub.status } });
     const fresh = await ShopOrder.findById(order._id).lean();
     return res.status(200).json({ order: await fullOrder(fresh), requested: false });
   }
@@ -659,6 +662,7 @@ exports.cancelSubOrder = asyncHandler(async (req, res) => {
     if (!sub) throw new HttpError(409, "This order just changed. Refresh and try again.");
 
     await notifyCancelRequest({ order, sub });
+    await logAudit(req, { action: "buyer_order_cancel_requested", targetType: "sub_order", targetId: sub._id, targetLabel: order.orderNumber, reason, meta: { status: sub.status } });
     return res.status(200).json({ order: await fullOrder(order), requested: true });
   }
 
@@ -774,6 +778,7 @@ exports.confirmReceived = asyncHandler(async (req, res) => {
     console.error("seller payout could not be started after receipt confirmation:", error.message);
     payoutAction = { skipped: true, reason: "Payout needs admin review. The order receipt was saved." };
   }
+  await logAudit(req, { action: "buyer_order_received", targetType: "sub_order", targetId: sub._id, targetLabel: order.orderNumber, meta: { payoutStatus: updated?.payoutStatus || sub.payoutStatus || "eligible" } });
   return res.status(200).json({
     ok: true,
     receivedAt: updated?.receivedAt || sub.receivedAt,
@@ -873,6 +878,7 @@ exports.reportProblem = asyncHandler(async (req, res) => {
 
   await ShopOrder.updateOne({ _id: order._id }, { $set: { orderStatus: "DISPUTED" } });
   await notifyDisputeOpened({ order, sellerId: sub.seller, subOrderId: sub._id });
+  await logAudit(req, { action: "buyer_problem_reported", targetType: "dispute", targetId: dispute._id, targetLabel: order.orderNumber, reason, meta: { disputeStatus: dispute.status, evidenceCount: images.length } });
 
   return res.status(201).json({ dispute: { _id: dispute._id, status: dispute.status, reason: dispute.reason } });
 });

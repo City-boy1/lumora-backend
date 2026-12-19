@@ -4,6 +4,7 @@ const UserSettings = require("../models/settings");
 const User = require("../models/user");
 const { HttpError, asyncHandler, requireText, actorId } = require("../utils/validate");
 const { saveLogo, removeStoredLogo } = require("../middleware/uploadLogo");
+const { logAudit } = require("../utils/audit");
 
 function optionalDescription(value) {
   if (value === undefined || value === null || value === "") return "";
@@ -65,6 +66,7 @@ exports.updateMyStore = asyncHandler(async (req, res) => {
   }
 
   if (logoUrl && previous?.logo && previous.logo !== logoUrl) await removeStoredLogo(previous.logo);
+  await logAudit(req, { action: previous ? "store_updated" : "store_created", targetType: "store", targetId: store._id, targetLabel: store.name, meta: { logoChanged: !!logoUrl } });
 
   res.json({ store: publicStore(store.toObject()) });
 });

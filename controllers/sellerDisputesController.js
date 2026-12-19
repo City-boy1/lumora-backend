@@ -2,6 +2,7 @@ const mongoose = require("mongoose");
 const Dispute = require("../models/dispute");
 const { notifyDisputeReplied } = require("../utils/disputeNotify");
 const { HttpError, asyncHandler } = require("../utils/validate");
+const { logAudit } = require("../utils/audit");
 
 function cleanMessage(v) {
   const s = typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f]/g, " ").trim() : "";
@@ -35,6 +36,7 @@ exports.replyToDispute = asyncHandler(async (req, res) => {
   }
 
   await notifyDisputeReplied({ dispute });
+  await logAudit(req, { action: "seller_dispute_replied", targetType: "dispute", targetId: dispute._id, targetLabel: `Order ${dispute.orderNumber}`, meta: { replyLength: message.length } });
 
   return res.status(200).json({
     dispute: {

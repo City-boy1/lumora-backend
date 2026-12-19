@@ -5,6 +5,7 @@ const Notification = require("../models/notification");
 const { hashPassword, verifyPassword } = require("../utils/password");
 const { sendMail, resetEmail, changedEmail } = require("../utils/mailer");
 const { HttpError, asyncHandler } = require("../utils/validate");
+const { logAudit } = require("../utils/audit");
 
 const isProd = process.env.NODE_ENV === "production";
 const PASSWORD_MIN = 8;
@@ -88,6 +89,7 @@ exports.changePassword = asyncHandler(async (req, res) => {
   });
 
   await tellPasswordChanged(user);
+  await logAudit(req, { action: "password_changed", targetType: "account", targetId: user._id, targetLabel: user.name, source: "security" });
   return res.status(200).json({ message: "Your password has been changed." });
 });
 
@@ -171,5 +173,6 @@ exports.resetPassword = asyncHandler(async (req, res) => {
   if (!user) throw new HttpError(400, "This reset link is invalid or has expired.");
 
   await tellPasswordChanged(user);
+  await logAudit(req, { action: "password_reset", actorId: user._id, actorName: user.name, actorRole: user.role, targetType: "account", targetId: user._id, targetLabel: user.name, source: "security" });
   return res.status(200).json({ message: "Your password has been reset. You can log in now." });
 });

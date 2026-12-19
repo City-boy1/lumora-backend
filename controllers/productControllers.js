@@ -9,6 +9,7 @@ const Store = require("../models/store");
 const SubOrder = require("../models/subOrder");
 let bestSellingCache = { products: null, expiresAt: 0 };
 const { attachStores } = require("../utils/storeInfo");
+const { logAudit } = require("../utils/audit");
 
 // Sellers whose products buyers must NOT see: either the seller turned their store off
 // (settings.seller.showStore) OR an admin suspended the store (Store.status). The two
@@ -501,6 +502,7 @@ const createProduct = async (req, res) => {
     await product.populate("category", "name slug");
 
     await notifyProductSubmitted({ product });
+    await logAudit(req, { action: "seller_product_created", targetType: "product", targetId: product._id, targetLabel: product.title, meta: { reviewStatus: product.reviewStatus, variantCount: product.variants?.length || 0 } });
 
     return res.status(201).json({
       message: "Product submitted successfully and is awaiting approval",
@@ -604,6 +606,7 @@ const updateProduct = async (req, res) => {
     product.reviewedAt = null;
 
     await product.save();
+    await logAudit(req, { action: "seller_product_updated", targetType: "product", targetId: product._id, targetLabel: product.title, meta: { reviewStatus: product.reviewStatus, variantCount: product.variants?.length || 0 } });
     req.uploadedImageUrls = null;
     for (const oldImage of oldImages) {
       if (!activeImages.includes(oldImage)) await removeImageFile(oldImage);
@@ -634,6 +637,7 @@ const deleteProduct = async (req, res) => {
 
     const images = product.images?.length ? product.images : [product.imgUrl].filter(Boolean);
     await product.deleteOne();
+    await logAudit(req, { action: "seller_product_deleted", targetType: "product", targetId: product._id, targetLabel: product.title });
     for (const image of new Set(images)) await removeImageFile(image);
 
     return res.status(200).json({ message: "Product deleted successfully" });

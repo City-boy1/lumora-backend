@@ -1,5 +1,6 @@
 const User = require("../models/user");
 const { saveAvatarFile, deleteAvatarFile } = require("../middleware/uploadAvatar");
+const { logAudit } = require("../utils/audit");
 
 const SAFE = "-password -refreshTokenHash";
 const ADDRESS_KEYS = ["addressLine", "apartment", "city", "region"];
@@ -112,6 +113,7 @@ const updateMyProfile = async (req, res) => {
       await deleteAvatarFile(existing.avatar);
     }
 
+    await logAudit(req, { action: "profile_updated", targetType: "account", targetId: user._id, targetLabel: user.name, meta: { fields: Object.keys(set).map((key) => key.split(".")[0]), avatarChanged: !!(req.file || removeAvatar) } });
     return res.status(200).json({ message: "Profile updated successfully", user });
   } catch (err) {
     if (newAvatarPath) await deleteAvatarFile(newAvatarPath);

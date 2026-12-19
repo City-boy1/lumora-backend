@@ -3,6 +3,7 @@ const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const { hashPassword, verifyPassword, needsRehash, getDummyHash } = require('../utils/password');
 const { startSignup } = require('./signupController');
+const { logAudit } = require('../utils/audit');
 require('dotenv').config();
 
 const isProd = process.env.NODE_ENV === "production";
@@ -42,6 +43,8 @@ const handleLogin = async (req, res) => {
         const match = await verifyPassword(password, foundUser?.password || await getDummyHash());
 
         if (!foundUser || !match) {
+            const masked = email ? `${email.slice(0, 2)}***@${email.split("@")[1] || "unknown"}` : "Invalid email format";
+            await logAudit(req, { action: "login_failed", targetType: "account", targetLabel: masked, source: "security", severity: "warning", meta: { reason: "Invalid credentials" } });
             return res.status(401).json({ message: "Invalid email or password" });
         }
 
@@ -82,6 +85,7 @@ const handleLogin = async (req, res) => {
             { expiresIn: "2m", algorithm: "HS256" }
         );
 
+        await logAudit(req, { action: "login_success", actorId: foundUser._id, actorName: foundUser.name, actorRole: foundUser.role, targetType: "account", targetId: foundUser._id, targetLabel: foundUser.name, source: "security" });
         return res.status(200).json({ accessToken ,user:{
             _id: foundUser._id,
             name: foundUser.name,

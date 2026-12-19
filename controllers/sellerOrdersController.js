@@ -8,6 +8,7 @@ const { notifyCancelRequestAnswered } = require("../utils/cancelNotify");
 const { cancelSubOrder: cancelNow } = require("../services/cancelService");
 const { SELLER_REASONS, resolveReason, shapeCancelRequest } = require("../utils/cancelReasons");
 const { HttpError, asyncHandler } = require("../utils/validate");
+const { logAudit } = require("../utils/audit");
 
 // the status a sub-order must be in right now to move to the key
 const PREVIOUS = { confirmed: "placed", packed: "confirmed", shipped: "packed", delivered: "shipped" };
@@ -217,6 +218,7 @@ exports.updateStatus = asyncHandler(async (req, res) => {
 
   const { order, buyer, dispute } = await respond(sub);
   await notifyStatus({ order, sub, status, note });
+  await logAudit(req, { action: "seller_order_status_updated", targetType: "sub_order", targetId: sub._id, targetLabel: order?.orderNumber || String(sub._id), reason: note, meta: { from: current.status, to: sub.status } });
 
   return res.status(200).json({ order: row(sub, order, buyer, dispute) });
 });
@@ -262,6 +264,7 @@ exports.respondCancelRequest = asyncHandler(async (req, res) => {
 
   const { order, buyer, dispute } = await respond(sub);
   await notifyCancelRequestAnswered({ order, sub, outcome: action === "approve" ? "approved" : "refused", note });
+  await logAudit(req, { action: "seller_cancel_request_responded", targetType: "sub_order", targetId: sub._id, targetLabel: order?.orderNumber || String(sub._id), reason: note || current.cancelRequest?.reason || "", meta: { outcome: action } });
 
   return res.status(200).json({ order: row(sub, order, buyer, dispute) });
 });

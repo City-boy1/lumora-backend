@@ -1,5 +1,6 @@
 const crypto = require("crypto");
 const User = require("../models/user");
+const { logAudit } = require("../utils/audit");
 const PendingSignup = require("../models/pendingSignup");
 const { hashPassword } = require("../utils/password");
 const { sendMail, signupCodeEmail } = require("../utils/mailer");
@@ -129,7 +130,8 @@ const verifySignup = asyncHandler(async (req, res) => {
 
   try {
     // Only these fields come from the signup. The role always starts as "buyer".
-    await User.create({ name: pending.name, email, password: pending.passwordHash });
+    const createdUser = await User.create({ name: pending.name, email, password: pending.passwordHash });
+    await logAudit(req, { action: "account_created", actorId: createdUser._id, actorName: createdUser.name, actorRole: createdUser.role, targetType: "account", targetId: createdUser._id, targetLabel: createdUser.name, source: "security" });
   } catch (err) {
     if (err?.code === 11000) {
       throw new HttpError(409, "An account with this email already exists. Please log in instead.");

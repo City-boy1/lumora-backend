@@ -10,6 +10,7 @@ const { notifyOrderPlaced } = require("../utils/orderNotify");
 const { HttpError, asyncHandler } = require("../utils/validate");
 const { gatewayFeeFromPesewas } = require("../services/paystackFee");
 const { expectedTransferAmountPesewas } = require("../services/payoutTransferApproval");
+const { logAudit } = require("../utils/audit");
 
 function amountInPesewas(value) {
   return Math.round(Number(value) * 100);
@@ -121,6 +122,9 @@ async function markPaid(reference, verified) {
     for (const sub of cancelledSubs) {
       await refundCancelledSellerOrder(sub._id, { actorRole: "system", reason: "Automatic refund: this seller order was cancelled before fulfilment." });
     }
+  }
+  if (updated) {
+    await logAudit(null, { action: "payment_confirmed", actorId: order.buyer, actorRole: "buyer", source: "system", targetType: "order", targetId: order._id, targetLabel: order.orderNumber, meta: { channel: verified.channel || "", sellerCount: subs.length, gatewayFee: actualGatewayFee } });
   }
   if (updated && subs.some((sub) => sub.status !== "cancelled")) {
     const freshSubs = await SubOrder.find({ order: order._id, status: { $ne: "cancelled" } }).lean();
