@@ -1,11 +1,7 @@
 const multer = require("multer");
-const path = require("path");
-const fs = require("fs/promises");
 const crypto = require("crypto");
 
 const MAX_BYTES = 5 * 1024 * 1024;
-const AVATAR_DIR = path.join(__dirname, "..", "uploads", "avatars");
-const URL_PREFIX = "/uploads/avatars/";
 
 const parser = multer({
   storage: multer.memoryStorage(),
@@ -35,22 +31,24 @@ function uploadAvatar(req, res, next) {
   });
 }
 
-// Writes the uploaded file and returns its public path, e.g. /uploads/avatars/ab12....png
+const { saveFile, deleteFile } = require("../services/storage");
+
+// Profile photos must use the same durable provider as product and store images.
 async function saveAvatarFile(req) {
-  await fs.mkdir(AVATAR_DIR, { recursive: true });
-  const name = `${crypto.randomBytes(16).toString("hex")}.${req.avatarType}`;
-  await fs.writeFile(path.join(AVATAR_DIR, name), req.file.buffer);
-  return URL_PREFIX + name;
+  if (!req.file?.buffer?.length || !["png", "jpg", "webp"].includes(req.avatarType)) {
+    throw new Error("Invalid avatar image");
+  }
+  return saveFile({
+    folder: "avatars",
+    name: crypto.randomBytes(16).toString("hex"),
+    buffer: req.file.buffer,
+    type: req.avatarType,
+  });
 }
 
-// Deletes only files inside /uploads/avatars. Never throws.
+// Shared storage handles local, Cloudinary and Cloudflare R2 deletion.
 async function deleteAvatarFile(urlPath) {
-  try {
-    if (typeof urlPath !== "string" || !urlPath.startsWith(URL_PREFIX)) return;
-    const full = path.resolve(AVATAR_DIR, path.basename(urlPath));
-    if (path.dirname(full) !== path.resolve(AVATAR_DIR)) return;
-    await fs.unlink(full);
-  } catch (_) { /* already gone */ }
+  await deleteFile(urlPath);
 }
 
 module.exports = { uploadAvatar, saveAvatarFile, deleteAvatarFile };

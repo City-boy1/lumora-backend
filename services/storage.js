@@ -144,9 +144,25 @@ async function deleteFile(urlPath) {
       return;
     }
 
-    if (driver === "cloudinary") {
+    // R2 public URLs must be mapped back to the exact object key created by saveFile.
+    if (driver === "r2" && process.env.R2_PUBLIC_URL) {
+      const publicBase = new URL(process.env.R2_PUBLIC_URL);
+      const candidate = new URL(urlPath);
+      const basePath = publicBase.pathname.replace(/\/+$/, "");
+      if (candidate.origin === publicBase.origin && candidate.pathname.startsWith(`${basePath}/`)) {
+        const key = decodeURIComponent(candidate.pathname.slice(basePath.length + 1));
+        if (/^uploads\/[a-z]+\/[a-f0-9]{16,64}\.(png|jpg|webp)$/.test(key)) {
+          const { DeleteObjectCommand } = require("@aws-sdk/client-s3");
+          await client().send(new DeleteObjectCommand({ Bucket: process.env.R2_BUCKET, Key: key }));
+          return;
+        }
+      }
+    }
+
+    // Legacy Cloudinary URLs remain deletable during/after a storage migration.
+    if (typeof urlPath === "string" && urlPath.includes("res.cloudinary.com/")) {
       const publicId = cloudinaryPublicId(urlPath);
-      if (!publicId) return;
+      if (!publicId || !process.env.CLOUDINARY_CLOUD_NAME || !process.env.CLOUDINARY_API_KEY || !process.env.CLOUDINARY_API_SECRET) return;
       const { cloudName, apiKey, apiSecret } = cloudinaryConfig();
       const timestamp = Math.floor(Date.now() / 1000);
       const params = { public_id: publicId, timestamp };
