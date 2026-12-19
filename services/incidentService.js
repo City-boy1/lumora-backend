@@ -53,7 +53,7 @@ async function createIncident(input = {}) {
       const set = { lastSeenAt: now, title: safeText(input.title || incident.title).slice(0, 180), description: safeText(input.description || incident.description), details: safeDetails(input.details || incident.details || {}), severity: incident.severity === "critical" || input.severity === "critical" ? "critical" : "warning" };
       if (wasResolved) Object.assign(set, { status: "open", resolvedAt: null, resolvedBy: null, expiresAt: null });
       if (shouldAlert) set.lastAlertAt = now;
-      incident = await Incident.findOneAndUpdate({ fingerprint }, { $inc: { occurrences: 1 }, $set: set, $push: { events: { $each: [event], $slice: -50 } } }, { new: true });
+      incident = await Incident.findOneAndUpdate({ fingerprint }, { $inc: { occurrences: 1 }, $set: set, $push: { events: { $each: [event], $slice: -50 } } }, { returnDocument: "after" });
       if (wasResolved && incident) {
         const { logAudit } = require("../utils/audit");
         await logAudit(null, { action: "incident_reopened", targetType: "incident", targetId: incident._id, targetLabel: incident.title, reason: "A previously resolved condition was detected again.", source: "system", severity: "info" });
@@ -77,12 +77,12 @@ async function updateIncidentStatus({ id, status, note = "", adminId }) {
     set.resolvedAt = now; set.resolvedBy = adminId || null; set.resolutionNote = String(note).trim().slice(0, 1200);
     set.expiresAt = incidentExpiry(now);
   } else { set.resolvedAt = null; set.resolvedBy = null; set.expiresAt = null; if (status === "open") set.resolutionNote = ""; }
-  return Incident.findByIdAndUpdate(id, { $set: set }, { new: true, runValidators: true }).populate("resolvedBy", "name").populate("assignedTo", "name");
+  return Incident.findByIdAndUpdate(id, { $set: set }, { returnDocument: "after", runValidators: true }).populate("resolvedBy", "name").populate("assignedTo", "name");
 }
 async function resolveIncidentFingerprint(fingerprint, note = "The monitored condition has recovered.") {
   try {
     const now = new Date();
-    const updated = await Incident.findOneAndUpdate({ fingerprint, status: { $in: OPEN_STATUSES } }, { $set: { status: "resolved", resolvedAt: now, resolutionNote: note.slice(0, 1200), expiresAt: incidentExpiry(now) } }, { new: true });
+    const updated = await Incident.findOneAndUpdate({ fingerprint, status: { $in: OPEN_STATUSES } }, { $set: { status: "resolved", resolvedAt: now, resolutionNote: note.slice(0, 1200), expiresAt: incidentExpiry(now) } }, { returnDocument: "after" });
     if (updated) {
       const { logAudit } = require("../utils/audit");
       await logAudit(null, { action: "incident_auto_resolved", targetType: "incident", targetId: updated._id, targetLabel: updated.title, reason: note, source: "system", severity: "info" });
