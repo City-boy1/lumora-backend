@@ -1,4 +1,5 @@
 const UserSettings = require("../models/settings");
+const { logAudit } = require("../utils/audit");
 
 const getUserId = (req) => {
   const u = req.user;
@@ -70,6 +71,9 @@ const updateMySettings = async (req, res) => {
       { upsert: true,  returnDocument: 'after', setDefaultsOnInsert: true, runValidators: true }
     );
 
+    if (req.user?.role === "seller" && typeof body.showStore === "boolean") {
+      await logAudit(req, { action: "seller_store_visibility_changed", targetType: "seller_settings", targetId: userId, targetLabel: "Store visibility", meta: { showStore: body.showStore } });
+    }
     return res.status(200).json({
       message: "Settings saved",
       settings: toResponse(doc),
