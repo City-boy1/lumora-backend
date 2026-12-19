@@ -1,10 +1,6 @@
-const fs = require("fs/promises");
-const path = require("path");
 const crypto = require("crypto");
 
-const driver = (process.env.STORAGE_DRIVER || (process.env.NODE_ENV === "production" ? "cloudinary" : "local")).toLowerCase();
-const isProd = process.env.NODE_ENV === "production";
-const UPLOAD_ROOT = path.join(__dirname, "..", "uploads");
+const driver = String(process.env.STORAGE_DRIVER || "cloudinary").trim().toLowerCase();
 const MIME = { png: "image/png", jpg: "image/jpeg", webp: "image/webp" };
 
 let s3 = null;
@@ -49,29 +45,17 @@ function cloudinaryPublicId(url) {
   }
 }
 
-// Call once at startup.
+// Call once at startup. Only durable object-storage providers are supported.
 function checkStorageEnv() {
-  if (driver === "local") {
-    if (isProd) console.warn("Warning: STORAGE_DRIVER=local in production. Uploads will be lost on redeploy.");
-    return;
-  }
-  if (driver === "cloudinary") {
-    cloudinaryConfig();
-    return;
-  }
-  if (driver !== "r2") {
-    console.error('STORAGE_DRIVER must be "local", "cloudinary" or "r2"');
-    process.exit(1);
-  }
+  if (driver === "cloudinary") { cloudinaryConfig(); return; }
+  if (driver !== "r2") throw new Error('STORAGE_DRIVER must be "cloudinary" or "r2". Local-disk storage is not supported.');
   const need = ["R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET", "R2_PUBLIC_URL"];
   const missing = need.filter((k) => !process.env[k]);
-  if (missing.length) {
-    console.error("Cannot start. Missing for R2: " + missing.join(", "));
-    process.exit(1);
-  }
-  if (!isProd && !process.env.R2_BUCKET.endsWith("-dev")) {
-    console.error("Refusing to use a non-dev R2 bucket outside production (bucket name must end in -dev).");
-    process.exit(1);
+  if (missing.length) throw new Error("Cloudflare R2 storage is not configured. Missing: " + missing.join(", "));
+  try { if (new URL(process.env.R2_PUBLIC_URL).protocol !== "https:") throw new Error(); }
+  catch { throw new Error("R2_PUBLIC_URL must be a valid HTTPS public bucket URL."); }
+  if (process.env.NODE_ENV !== "production" && !process.env.R2_BUCKET.endsWith("-dev")) {
+    throw new Error("Refusing to use a non-dev R2 bucket outside production (bucket name must end in -dev).");
   }
 }
 
@@ -122,27 +106,13 @@ async function saveFile({ folder, name, buffer, type }) {
     return `${process.env.R2_PUBLIC_URL.replace(/\/+$/, "")}/${rel}`;
   }
 
-  const full = path.join(UPLOAD_ROOT, folder, `${name}.${type}`);
-  await fs.mkdir(path.dirname(full), { recursive: true });
-  await fs.writeFile(full, buffer);
-  return `/${rel}`;
+  throw new Error(`Unsupported image storage provider: ${driver}`);
 }
 
-// Deletes local, R2 or Cloudinary images by their stored URL. Never throws.
+// Deletes durable R2 or Cloudinary images by their stored URL. Never throws.
 async function deleteFile(urlPath) {
   try {
     if (typeof urlPath !== "string") return;
-
-    if (/^\/uploads\/[a-z]+\/(?:[a-f0-9]{16,64}|[0-9]{13}-[0-9]{1,10})\.(png|jpg|webp)$/.test(urlPath)) {
-      const rel = urlPath.slice(1);
-      if (driver === "r2") {
-        const { DeleteObjectCommand } = require("@aws-sdk/client-s3");
-        await client().send(new DeleteObjectCommand({ Bucket: process.env.R2_BUCKET, Key: rel }));
-      } else {
-        await fs.unlink(path.join(__dirname, "..", rel));
-      }
-      return;
-    }
 
     // R2 public URLs must be mapped back to the exact object key created by saveFile.
     if (driver === "r2" && process.env.R2_PUBLIC_URL) {

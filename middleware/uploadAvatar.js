@@ -46,7 +46,7 @@ async function saveAvatarFile(req) {
   });
 }
 
-// Shared storage handles local, Cloudinary and Cloudflare R2 deletion.
+// Shared storage handles Cloudinary and Cloudflare R2 deletion.
 async function deleteAvatarFile(urlPath) {
   await deleteFile(urlPath);
 }

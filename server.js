@@ -5,8 +5,6 @@ const cookieParser = require("cookie-parser");
 const cors = require("cors");
 const helmet = require("helmet");
 const { rateLimit } = require("express-rate-limit");
-const multer = require("multer");
-const path = require("path");
 const mongoose = require("mongoose");
 
 const Auth = require("./routes/auth");
@@ -69,8 +67,7 @@ app.get("/healthz", (req, res) => {
   res.status(up ? 200 : 503).json({ ok: up });
 });
 
-// Secure headers. The frontend (another origin) shows images from /uploads,
-// so cross-origin loading of those files must stay allowed.
+// Secure headers. Images are served by the configured durable image provider.
 app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } }));
 
 // CORS: CLIENT_ORIGIN can hold one address or several separated by commas.
@@ -113,8 +110,6 @@ if (transferApprovalToken.length >= 32 && /^[A-Za-z0-9_-]+$/.test(transferApprov
   app.post(`/api/payments/paystack/transfer-approval/${encodeURIComponent(transferApprovalToken)}`, transferApproval);
 }
 app.use(cookieParser());
-
-app.use("/uploads", express.static(path.join(__dirname, "uploads"), { maxAge: "365d", immutable: true, etag: true, lastModified: true }));
 
 // Flood guard for the whole API (per IP). Generous on purpose: many phones share one IP on
 // mobile networks. Real DDoS protection belongs at the host or CDN (e.g. Cloudflare).
