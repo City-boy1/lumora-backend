@@ -36,7 +36,11 @@ async function autoApproveRequests() {
       sellerFault: false,
       extraSet: { "cancelRequest.status": "auto_approved", "cancelRequest.respondedAt": new Date() },
     });
-    if (sub) await notifyCancelRequestAnswered({ order: await orderFor(sub), sub, outcome: "auto_approved" });
+    if (sub) {
+      const order = await orderFor(sub);
+      await notifyCancelRequestAnswered({ order, sub, outcome: "auto_approved" });
+      await logAudit(null, { action: "seller_cancel_request_auto_approved", source: "system", targetType: "sub_order", targetId: sub._id, targetLabel: order?.orderNumber || String(sub.order), reason: "Seller did not respond within the cancellation response window." });
+    }
   }
 }
 
@@ -66,7 +70,11 @@ async function autoCancelStale() {
       reason: `The seller did not confirm this order within ${AUTO_CANCEL_HOURS} hours`,
       sellerFault: true,
     });
-    if (sub) await notifyAutoCancelled({ order: await orderFor(sub), sub });
+    if (sub) {
+      const order = await orderFor(sub);
+      await notifyAutoCancelled({ order, sub });
+      await logAudit(null, { action: "seller_order_auto_cancelled", source: "system", targetType: "sub_order", targetId: sub._id, targetLabel: order?.orderNumber || String(sub.order), reason: `Seller did not confirm the order within ${AUTO_CANCEL_HOURS} hours.` });
+    }
   }
 }
 
