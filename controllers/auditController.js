@@ -10,8 +10,13 @@ exports.listAudit = asyncHandler(async (req, res) => {
   const q = typeof req.query.q === "string" ? req.query.q.trim().slice(0, 100) : "";
   const filter = {};
   if (area) filter.action = { $in: AUDIT_AREAS[area] };
-  if (source) filter.source = source;
-  if (severity) filter.severity = severity;
+  if (source === "admin") {
+    // Legacy entries predate the source field; they all had an authenticated actor.
+    filter.source = { $in: ["admin", null] };
+    filter.actor = { $ne: null };
+  } else if (source) filter.source = source;
+  if (severity === "info") filter.severity = { $in: ["info", null] };
+  else if (severity) filter.severity = severity;
   if (q) {
     // Match action names written with spaces as well as text in actor, target and reason fields.
     if (/^[a-f\\d]{24}$/i.test(q)) filter.targetId = q;
