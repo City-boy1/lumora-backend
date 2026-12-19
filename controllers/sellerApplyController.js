@@ -3,6 +3,7 @@ const Store = require("../models/store");
 const Notification = require("../models/notification");
 const { enrollSeller } = require("../services/sellerLaunchPromotion");
 const { HttpError, asyncHandler, requireText, actorId } = require("../utils/validate");
+const { logAudit } = require("../utils/audit");
 
 // The seller dates are written with $set. If the User schema does not declare them, Mongoose
 // silently drops them, so warn loudly once at start-up instead of failing quietly.
@@ -88,6 +89,8 @@ exports.applyAsSeller = asyncHandler(async (req, res) => {
   } catch (e) {
     console.error("sellers/apply notification failed:", e.message);
   }
+
+  await logAudit(req, { action: "store_created", targetType: "store", targetId: store._id, targetLabel: store.name, meta: { sellerOnboarding: true } });
 
   // Whitelisted response: no password, no token hash.
   res.status(200).json({
