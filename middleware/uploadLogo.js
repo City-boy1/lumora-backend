@@ -40,7 +40,7 @@ async function saveLogo(file) {
 }
 
 async function removeStoredLogo(url) {
-  if (typeof url === "string" && (url.includes("res.cloudinary.com/") || url.startsWith("/uploads/stores/"))) {
+  if (typeof url === "string" && url.trim()) {
     await deleteFile(url);
   }
 }
