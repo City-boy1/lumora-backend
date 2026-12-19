@@ -13,8 +13,12 @@ exports.listAudit = asyncHandler(async (req, res) => {
   if (source) filter.source = source;
   if (severity) filter.severity = severity;
   if (q) {
-    if (/^[a-f\d]{24}$/i.test(q)) filter.targetId = q;
-    else filter.$text = { $search: q };
+    // Match action names written with spaces as well as text in actor, target and reason fields.
+    if (/^[a-f\\d]{24}$/i.test(q)) filter.targetId = q;
+    else {
+      const actionQuery = q.toLowerCase().replace(/[\\s-]+/g, "_");
+      filter.$or = [{ action: actionQuery }, { $text: { $search: q } }];
+    }
   }
   if (req.query.from || req.query.to) {
     const createdAt = {};
