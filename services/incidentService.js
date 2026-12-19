@@ -1,9 +1,11 @@
+const mongoose = require("mongoose");
 const Incident = require("../models/incident");
 const User = require("../models/user");
 const Notification = require("../models/notification");
 const { sendMail } = require("../utils/mailer");
 const { incidentExpiry } = require("../utils/retention");
 const OPEN_STATUSES = ["open", "acknowledged", "investigating"];
+const emergencyAlertTimes = new Map();
 function safeText(value) { return String(value || "").slice(0, 1200).replace(/mongodb(?:\+srv)?:\/\/[^\s]+/gi, "[redacted database connection]").replace(/Bearer\s+[^\s]+/gi, "Bearer [redacted]").replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[redacted email]").replace(/(?:\+?233|0)\s?\d(?:[\s-]?\d){8,9}/g, "[redacted phone]").replace(/sk_(?:test|live)_[A-Za-z0-9]+/gi, "[redacted payment key]"); }
 const REDACT = /password|token|secret|authorization|cookie|email|phone|address|account.?number|bank.?details|headers|body|payload/i;
 
@@ -16,8 +18,8 @@ function safeDetails(value, depth = 0) {
 function escapeHtml(value) { return String(value || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
 function makeFingerprint(input) { return String(input.fingerprint || `${input.source || "system"}:${input.type || "incident"}:${input.title || "unknown"}`).toLowerCase().replace(/[^a-z0-9:_-]/g, "_").slice(0, 180); }
 
-async function notifyAdmins(incident) {
-  try {
+async function notifyAdmins(incident, { skipInApp = false } = {}) {
+  if (!skipInApp) try {
     const admins = await User.find({ role: "admin", deletedAt: null }).select("_id").lean();
     if (admins.length) await Notification.insertMany(admins.map(({ _id }) => ({ recipient: _id, title: incident.severity === "critical" ? "Critical system incident" : "System warning", message: `${incident.title}. ${incident.occurrences} occurrence(s). Open System health to investigate.`, type: "system_alert", link: "/dashboard/incidents" })), { ordered: false });
   } catch (error) { console.error("Incident in-app notification failed:", error.message); }
@@ -31,7 +33,23 @@ async function notifyAdmins(incident) {
   }
 }
 
+function notifyEmergency(input, fingerprint) {
+  const now = Date.now();
+  const last = emergencyAlertTimes.get(fingerprint) || 0;
+  if (now - last < 15 * 60 * 1000) return;
+  emergencyAlertTimes.set(fingerprint, now);
+  if (emergencyAlertTimes.size > 500) emergencyAlertTimes.delete(emergencyAlertTimes.keys().next().value);
+  const incident = { severity: input.severity === "critical" ? "critical" : "warning", title: safeText(input.title || "System incident").slice(0, 180), description: safeText(input.description || "").slice(0, 1200), source: input.source || "system", occurrences: 1, firstSeenAt: new Date(), lastSeenAt: new Date() };
+  console.error(JSON.stringify({ level: "critical", incident: incident.title, source: incident.source, fingerprint }));
+  void notifyAdmins(incident, { skipInApp: true });
+}
+
 async function createIncident(input = {}) {
+  const fingerprint = makeFingerprint(input);
+  if (mongoose.connection.readyState !== 1) {
+    notifyEmergency(input, fingerprint);
+    return null;
+  }
   try {
     const now = new Date();
     const fingerprint = makeFingerprint(input);
@@ -63,7 +81,8 @@ async function createIncident(input = {}) {
     if (shouldNotify && incident) void notifyAdmins(incident);
     return incident;
   } catch (error) {
-    console.error("Could not persist system incident:", error.message);
+    console.error("Could not persist system incident:", safeText(error.message));
+    notifyEmergency({ ...input, description: `${input.description || input.title || "Incident detected"}. Incident persistence failed: ${safeText(error.message)}` }, fingerprint);
     return null;
   }
 }
@@ -74,9 +93,10 @@ async function updateIncidentStatus({ id, status, note = "", adminId }) {
   if (status === "acknowledged") { set.acknowledgedAt = now; set.assignedTo = adminId || null; }
   if (status === "investigating") set.assignedTo = adminId || null;
   if (status === "resolved") {
+    set.assignedTo = adminId || null;
     set.resolvedAt = now; set.resolvedBy = adminId || null; set.resolutionNote = String(note).trim().slice(0, 1200);
     set.expiresAt = incidentExpiry(now);
-  } else { set.resolvedAt = null; set.resolvedBy = null; set.expiresAt = null; if (status === "open") set.resolutionNote = ""; }
+  } else { set.resolvedAt = null; set.resolvedBy = null; set.expiresAt = null; if (status === "open") { set.resolutionNote = ""; set.acknowledgedAt = null; set.assignedTo = null; } }
   return Incident.findByIdAndUpdate(id, { $set: set }, { returnDocument: "after", runValidators: true }).populate("resolvedBy", "name").populate("assignedTo", "name");
 }
 async function resolveIncidentFingerprint(fingerprint, note = "The monitored condition has recovered.") {
