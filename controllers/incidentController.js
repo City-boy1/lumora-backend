@@ -2,6 +2,7 @@ const mongoose = require("mongoose");
 const Incident = require("../models/incident");
 const { asyncHandler, oneOf, parsePage, requireObjectId } = require("../utils/validate");
 const { updateIncidentStatus } = require("../services/incidentService");
+const { sendMail } = require("../utils/mailer");
 const PAGE_SIZE = 20;
 
 exports.getSystemHealth = asyncHandler(async (_req, res) => {
@@ -45,4 +46,22 @@ exports.updateIncident = asyncHandler(async (req, res) => {
   const { logAudit } = require("../utils/audit");
   await logAudit(req, { action: `incident_${status}`, targetType: "incident", targetId: incident._id, targetLabel: incident.title, reason: note, source: "admin", severity: "info" });
   res.json({ incident });
+});
+
+
+exports.sendTestIncidentEmail = asyncHandler(async (_req, res) => {
+  const recipients = String(process.env.ADMIN_ALERT_EMAIL || "").split(",").map((value) => value.trim()).filter(Boolean);
+  if (!recipients.length) return res.status(503).json({ message: "ADMIN_ALERT_EMAIL is not configured." });
+  let accepted = 0;
+  for (const to of recipients) {
+    const sent = await sendMail({
+      to,
+      subject: "[Lumora] Incident email test",
+      text: "This is a test of Lumora system incident email alerts. If you received this message, the configured email delivery path is working.",
+      html: "<div><h2>Lumora incident email test</h2><p>This is a test of your system incident email alerts.</p><p>If you received this message, the configured email delivery path is working.</p></div>",
+    });
+    if (sent) accepted += 1;
+  }
+  if (accepted !== recipients.length) return res.status(502).json({ message: "Brevo accepted " + accepted + " of " + recipients.length + " test email(s). Check the backend logs for delivery errors.", accepted, total: recipients.length });
+  return res.json({ message: "Brevo accepted the test email. Check the configured inbox and spam folder.", accepted, total: recipients.length });
 });

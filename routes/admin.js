@@ -16,7 +16,7 @@ const {
 const { listSellers, suspendSeller, reinstateSeller } = require("../controllers/sellerAdminController");
 const { listDisputes, resolveDispute, resolveDisputeSplit } = require("../controllers/adminDisputesController");
 const { listAudit } = require("../controllers/auditController");
-const { getSystemHealth, listIncidents, updateIncident } = require("../controllers/incidentController");
+const { getSystemHealth, listIncidents, updateIncident, sendTestIncidentEmail } = require("../controllers/incidentController");
 const { listPaymentOversight, getPaymentDetail, reconcileBuyerPayment, getPayoutReadiness, listSellerPayouts, initiateSellerTransfer, finalizeSellerTransfer, retrySellerTransfer, reconcileSellerTransfer, queueSellerPayout, recordSellerPayoutPaid, initiateOrderRefund, retryOrderRefund, reconcileOrderRefund, recordManualRefundPaid, listRefundBanks } = require("../controllers/adminPaymentsController");
 const { listSellerOpenOrders, adminCancelSubOrder } = require("../controllers/adminOrdersController");
 const { listDeletionRequests, resolveDeletionRequest } = require("../controllers/adminDeletionsController");
@@ -101,6 +101,7 @@ router.post("/sub-orders/:id/payout/reconcile", disputeWriteLimiter, reconcileSe
 
 router.get("/health", getSystemHealth);
 router.get("/incidents", listIncidents);
+router.post("/incidents/test-email", rateLimit({ windowMs: 30 * 60 * 1000, limit: 2, standardHeaders: "draft-7", legacyHeaders: false, message: { message: "A test email was sent recently. Please wait before trying again." } }), sendTestIncidentEmail);
 router.patch("/incidents/:id/status", updateIncident);
 
 router.get("/audit", listAudit);
