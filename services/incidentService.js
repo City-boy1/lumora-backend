@@ -67,7 +67,7 @@ async function createIncident(input = {}) {
     }
     if (incident && !shouldNotify) {
       const wasResolved = incident.status === "resolved";
-      const shouldAlert = !incident.lastAlertAt || now.getTime() - incident.lastAlertAt.getTime() >= 15 * 60 * 1000;
+      const shouldAlert = wasResolved || !incident.lastAlertAt || now.getTime() - incident.lastAlertAt.getTime() >= 6 * 60 * 60 * 1000;
       const set = { lastSeenAt: now, title: safeText(input.title || incident.title).slice(0, 180), description: safeText(input.description || incident.description), details: safeDetails(input.details || incident.details || {}), severity: incident.severity === "critical" || input.severity === "critical" ? "critical" : "warning" };
       if (wasResolved) Object.assign(set, { status: "open", resolvedAt: null, resolvedBy: null, expiresAt: null });
       if (shouldAlert) set.lastAlertAt = now;
