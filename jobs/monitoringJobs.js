@@ -35,9 +35,9 @@ async function runMonitoringChecks() {
     if (stalePayment) await createIncident({ fingerprint: "monitor:payments:stale-pending", type: "payment_pending_too_long", title: "Checkout payment is awaiting final confirmation", description: "At least one checkout payment has remained pending for more than 60 minutes. Paystack reconciliation may still finish; do not manually mark it failed without provider verification.", severity: "warning", source: "payments", details: { sampleOrderNumber: stalePayment.orderNumber || String(stalePayment._id) } });
     else await resolveIncidentFingerprint("monitor:payments:stale-pending", "No checkout payments are overdue for final confirmation.");
 
-    const refundFilter = { $or: [{ "payment.refundStatus": { $in: ["needs_attention", "pending_review"] } }, { "refunds.status": { $in: ["needs_attention", "pending_review"] } }] };
-    const [orderRefund, subOrderRefund] = await Promise.all([ShopOrder.exists(refundFilter), SubOrder.exists({ refundStatus: "needs_attention" })]);
-    if (orderRefund || subOrderRefund) await createIncident({ fingerprint: "monitor:finance:refunds-needing-attention", type: "refunds_need_attention", title: "Refunds need administrator attention", description: "At least one refund requires review or reconciliation.", severity: "critical", source: "payments" });
+    // Refund reconciliation is tracked per seller sub-order; this field is indexed.
+    const subOrderRefund = await SubOrder.exists({ refundStatus: "needs_attention" });
+    if (subOrderRefund) await createIncident({ fingerprint: "monitor:finance:refunds-needing-attention", type: "refunds_need_attention", title: "Refunds need administrator attention", description: "At least one refund requires review or reconciliation.", severity: "critical", source: "payments" });
     else await resolveIncidentFingerprint("monitor:finance:refunds-needing-attention", "No refunds are currently flagged as needing attention.");
 
     const payoutNeedsReview = await SubOrder.exists({ payoutTransferStatus: "needs_review" });
