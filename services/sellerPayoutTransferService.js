@@ -73,6 +73,7 @@ async function initiateEligibleSellerPayout(subOrderId) {
     disputeLock: { $ne: true },
     payoutTransferStatus: "not_started",
     payoutTransferReference: "",
+    refundStatus: { $in: ["none", "failed"] },
     status: "delivered",
     receivedAt: { $ne: null },
   }, {
